@@ -18,7 +18,7 @@ import type { ProducedFileDiff, RecordedMutation } from '../change-types.ts'
 import { appliedDiffs, callIntent } from './mutation-call.ts'
 import { appendMutation, flattenSettlements, orderBySequence, settlementsOf } from '../mutation-order.ts'
 import { normalizeSnapshot } from './snapshot-compat.ts'
-import { diffsFromBeforeAfter } from './recorded-diffs.ts'
+import { recordedDiffsOf } from './recorded-diffs.ts'
 
 /** One changed file inside one turn, hunks appended in settlement order. */
 export interface SessionFileChange {
@@ -142,6 +142,27 @@ function collectChanges(block: ToolCallBlock, out: BlockChange[]): void {
 }
 
 /**
+ * One node's settled changes, computed once per node object.
+ *
+ * Deriving a session re-walks every settled node, and every node's changes cost
+ * a `JSON.parse` of its call arguments (`callIntent`) — for a `write` call that
+ * is the whole file. A streaming turn publishes a fresh snapshot per token
+ * flush, so without this the whole session's arguments were re-parsed on every
+ * event. Nodes are immutable projections of one event, so their identity is a
+ * safe key.
+ */
+const nodeChanges = new WeakMap<ToolCallBlock, readonly BlockChange[]>()
+
+function changesOfNode(node: ToolCallBlock): readonly BlockChange[] {
+  const hit = nodeChanges.get(node)
+  if (hit !== undefined) return hit
+  const collected: BlockChange[] = []
+  collectChanges(node, collected)
+  nodeChanges.set(node, collected)
+  return collected
+}
+
+/**
  * Attribute an event seq to its owning turn. Completed turns own the seq
  * range up to their `turn/end` seq; anything past the last completed end
  * belongs to the live turn (the in-flight `partial` / running call's turn,
@@ -168,8 +189,7 @@ function derive(snapshot: ConversationSnapshot): TurnFileChanges[] {
   const view = normalizeSnapshot(snapshot)
   for (const node of (view?.nodes ?? []) as readonly ToolResultNode[]) {
     if (node.kind !== 'tool-result' || node.isError) continue
-    const changes: BlockChange[] = []
-    collectChanges(node, changes)
+    const changes = changesOfNode(node)
     if (changes.length === 0) continue
     // One top-level node, one settlement order: its own seq is the clock the
     // recorded channel uses for this root's mutations too.
@@ -279,14 +299,16 @@ export function deriveSessionRoots(snapshot: ConversationSnapshot): SessionRoot[
   for (const node of (view?.nodes ?? []) as readonly ToolResultNode[]) {
     if (node.kind !== 'tool-result' || node.isError) continue
     if (node.subCalls.length === 0) continue
-    const nested: BlockChange[] = []
     let settled = 0
+    let nestedHasDiffs = false
     for (const child of node.subCalls) {
       if ((child as ToolResultNode).kind !== 'tool-result') continue
       settled += 1
-      collectChanges(child, nested)
+      if (changesOfNode(child as ToolCallBlock).some(change => change.diffs.length > 0)) {
+        nestedHasDiffs = true
+      }
     }
-    if (nested.some(change => change.diffs.length > 0)) continue
+    if (nestedHasDiffs) continue
     const { turn, live } = attribute(node.seq)
     const seq = typeof node.seq === 'number' ? node.seq : undefined
     roots.push({ turn, live, rootCallId: node.callId, seq, progress: settled })
@@ -342,7 +364,7 @@ export function mergeRecordedTurns(
     let paths = pending.get(owner.turn)
     if (paths === undefined) { paths = new Map(); pending.set(owner.turn, paths) }
     for (const mutation of mutations) {
-      const diffs = diffsFromBeforeAfter(mutation.path, mutation.before, mutation.after)
+      const diffs = recordedDiffsOf(mutation)
       if (diffs.length === 0) continue
       const list = paths.get(mutation.path)
       if (list === undefined) paths.set(mutation.path, [{ seq: owner.seq, diffs }])

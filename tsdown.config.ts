@@ -27,6 +27,29 @@ const CLIENT_EXTERNALS = [
   '@deepseek-ai/dsh-client-ui-primitives',
 ] as const
 
+/**
+ * Drop the trailing `sourceMappingURL` comment from emitted bundles.
+ *
+ * `lib/client.js.map` is deliberately NOT in `package.json#files` (it is 700 KB
+ * of `sourcesContent` for sources that are not published either), but the
+ * bundler still ends every bundle with a comment pointing at it — so a browser's
+ * devtools, opening the published package, fetches a file that is not there. The
+ * map is still written next to the bundle for this repository's own debugging
+ * (`lib/` is committed); only the dangling reference goes.
+ */
+function stripSourceMapComment() {
+  return {
+    name: 'dsh-file-review-tab-strip-sourcemap-comment',
+    generateBundle(_options: unknown, bundle: Record<string, { type: string; code?: string }>) {
+      for (const file of Object.values(bundle)) {
+        if (file.type !== 'chunk' || file.code === undefined) continue
+        const stripped = file.code.replace(/\n*\/\/# sourceMappingURL=\S*\s*$/u, '\n')
+        if (stripped !== file.code) file.code = stripped
+      }
+    },
+  }
+}
+
 /** Compile CSS Modules into package-owned style elements understood by the Web plugin loader. */
 function cssModulesPlugin() {
   return {
@@ -87,6 +110,7 @@ const config: UserConfig[] = [{
   outputOptions: {
     chunkFileNames: '[name].js',
   },
+  plugins: [stripSourceMapComment()],
 }, {
   name: `${PACKAGE_NAME}/client`,
   entry: { client: 'src/client/index.tsx' },
@@ -97,12 +121,18 @@ const config: UserConfig[] = [{
   dts: false,
   sourcemap: true,
   clean: false,
+  // `diff` is imported for `diffArrays` alone, but its package declares no
+  // `sideEffects`, so the bundler keeps every module it ships (the word-level
+  // differ included). Declaring the modules side-effect free lets the unused
+  // ones go; the CSS modules keep their exports in use, so their style
+  // injection is untouched.
+  treeshake: { moduleSideEffects: false },
   deps: {
     neverBundle: [...CLIENT_EXTERNALS],
     alwaysBundle: ['diff', 'zod'],
     onlyBundle: ['diff', 'zod'],
   },
-  plugins: [cssModulesPlugin()],
+  plugins: [cssModulesPlugin(), stripSourceMapComment()],
   outputOptions: {
     entryFileNames: 'client.js',
     banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(PACKAGE_NAME)}, factory: (require) => {`,

@@ -144,6 +144,18 @@ function activeLocale(): string {
     ?? 'en'
 }
 
+/**
+ * The active locale id, for callers that memoize translated values.
+ *
+ * `t()` reads the locale at call time and nothing subscribes to it, so a
+ * component that keeps translated strings in a `useMemo` needs this as its
+ * dependency — otherwise a language switch would leave the memoized copy in the
+ * previous language until the component remounted.
+ */
+export function activeLocaleId(): string {
+  return activeLocale()
+}
+
 /** Translate a copy key; `{name}` placeholders interpolate from `params`. */
 export function t(key: CopyKey, params?: Record<string, string | number>): string {
   const dict = activeLocale().toLowerCase().startsWith('zh') ? zh : en

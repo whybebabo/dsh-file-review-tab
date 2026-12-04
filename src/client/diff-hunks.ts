@@ -55,6 +55,53 @@ export function isOneSided(hunks: readonly NativeDiffHunk[]): boolean {
   return adds !== dels
 }
 
+/** One run of lines `diffArrays` reported as added, removed or unchanged. */
+interface LineChange {
+  readonly value: readonly string[]
+  readonly added?: boolean | undefined
+  readonly removed?: boolean | undefined
+}
+
+/**
+ * The line pairing of one hunk, computed once per hunk object.
+ *
+ * `diffArrays` is a full Myers diff over both sides, and every surface asks for
+ * the same pairing several times per render (counts, numbering, hunk building),
+ * so the result is memoized on the hunk itself. Hunks are immutable value
+ * objects — every producer spreads into a fresh one — which is what makes the
+ * object identity a safe key; a caller that mutated a hunk in place would read a
+ * stale pairing.
+ */
+const pairingCache = new WeakMap<ProducedFileDiff, readonly LineChange[]>()
+
+/** The pairing of one hunk, from the cache when it was already computed. */
+function pairingOf(diff: ProducedFileDiff): readonly LineChange[] {
+  const hit = pairingCache.get(diff)
+  if (hit !== undefined) return hit
+  const oldLines = diff.oldText === null ? [] : diffContentLines(diff.oldText)
+  const newLines = diffContentLines(diff.newText)
+  const computed = diffArrays(oldLines, newLines) as readonly LineChange[]
+  pairingCache.set(diff, computed)
+  return computed
+}
+
+/** Added/removed totals of one hunk, memoized on the hunk object. */
+const statsCache = new WeakMap<ProducedFileDiff, DiffStats>()
+
+function statsOf(diff: ProducedFileDiff): DiffStats {
+  const hit = statsCache.get(diff)
+  if (hit !== undefined) return hit
+  let added = 0
+  let removed = 0
+  for (const change of pairingOf(diff)) {
+    if (change.added === true) added += change.value.length
+    else if (change.removed === true) removed += change.value.length
+  }
+  const stats: DiffStats = { added, removed }
+  statsCache.set(diff, stats)
+  return stats
+}
+
 /**
  * Pair one recorded before/after snapshot into numbered lines.
  *
@@ -65,9 +112,7 @@ export function isOneSided(hunks: readonly NativeDiffHunk[]): boolean {
  * {@link HunkAnchor}) and this is where they enter the drawing.
  */
 export function pairLines(diff: ProducedFileDiff, anchor?: HunkAnchor | undefined): DiffLine[] {
-  const oldLines = diff.oldText === null ? [] : diffContentLines(diff.oldText)
-  const newLines = diffContentLines(diff.newText)
-  const changes = diffArrays(oldLines, newLines)
+  const changes = pairingOf(diff)
   const lines: DiffLine[] = []
   let oldNumber = anchor?.oldStart ?? diff.oldStart ?? 1
   let newNumber = anchor?.newStart ?? diff.newStart ?? 1
@@ -94,15 +139,19 @@ export function pairLines(diff: ProducedFileDiff, anchor?: HunkAnchor | undefine
   return lines
 }
 
-/** Count added and removed lines using the viewer's exact line-diff algorithm. */
+/**
+ * Count added and removed lines using the viewer's exact line-diff algorithm.
+ *
+ * The counts ride the same per-hunk memo the pairing uses, so a re-render costs
+ * a map lookup per hunk instead of a fresh Myers diff.
+ */
 export function summarizeDiffs(diffs: readonly ProducedFileDiff[]): DiffStats {
   let added = 0
   let removed = 0
   for (const diff of diffs) {
-    for (const line of pairLines(diff)) {
-      if (line.kind === 'add') added += 1
-      else if (line.kind === 'del') removed += 1
-    }
+    const stats = statsOf(diff)
+    added += stats.added
+    removed += stats.removed
   }
   return { added, removed }
 }
@@ -277,6 +326,43 @@ export function toNativeHunks(
 ): NativeDiffHunk[] {
   const plan = anchorPlan(diffs, anchors)
   return diffs.flatMap((diff, at) => comparisonToHunks(diff, contextLines, plan[at]))
+}
+
+/**
+ * Whether two hunk lists describe the same change set.
+ *
+ * Every producer rebuilds these arrays on each conversation snapshot — the tab
+ * re-derives a session per event, and the re-stamping in `appendMutation`
+ * spreads each hunk into a fresh object — so object identity does not survive a
+ * render even when nothing about the change moved. Comparing the fields
+ * {@link toNativeHunks} actually reads is what lets a memoized comparison keep
+ * its identity (and skip re-highlighting) across a streaming turn.
+ *
+ * `mutation` and `seq` are deliberately ignored: they order settlements, and the
+ * hunks drawn for a file do not depend on them.
+ * @param previous - the cached list.
+ * @param next - the list this render produced.
+ * @returns true when both would render identically.
+ */
+export function sameDiffs(
+  previous: readonly ProducedFileDiff[],
+  next: readonly ProducedFileDiff[],
+): boolean {
+  if (previous === next) return true
+  if (previous.length !== next.length) return false
+  for (let at = 0; at < next.length; at += 1) {
+    const before = previous[at]!
+    const after = next[at]!
+    if (before === after) continue
+    if (before.path !== after.path
+      || before.oldText !== after.oldText
+      || before.newText !== after.newText
+      || before.oldStart !== after.oldStart
+      || before.newStart !== after.newStart
+      || before.created !== after.created
+      || before.callId !== after.callId) return false
+  }
+  return true
 }
 
 /** Serialize recorded hunks as one plain-text unified diff. */

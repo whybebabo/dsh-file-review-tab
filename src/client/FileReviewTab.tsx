@@ -36,18 +36,21 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   AnchorRequest, AnchorResult, FileReviewAction, FileReviewFileState, FileReviewRequest,
-  FileReviewResult, RecordedAnchor, RecordedMutation, RecordedRequest, RecordedResult,
+  FileReviewResult, ProducedFileDiff, RecordedAnchor, RecordedMutation, RecordedRequest, RecordedResult,
 } from '../change-types.ts'
 import {
   ARCHIVE_PAGE_TURNS, basename, deriveSessionChanges, deriveSessionRoots,
   mergeRecordedTurns, resolveSessionPath, splitArchivedTurns,
   type SessionFileChange, type TurnFileChanges,
 } from './session-changes.ts'
-import { diffNote, missingMessage, summarizeDiffs, toNativeHunks, type DiffStats } from './diff-hunks.ts'
+import {
+  diffNote, missingMessage, sameDiffs, summarizeDiffs, toNativeHunks,
+  type DiffStats, type HunkAnchorLookup, type NativeDiffHunk,
+} from './diff-hunks.ts'
 import { useHunkAnchors, anchorCalls as anchorCallsOf } from './hunk-anchors.ts'
 import { recordedFetchDelay } from './recorded-fetch.ts'
 import { NativeDiff, type NativeDiffLabels } from './NativeDiff.tsx'
-import { t } from './locales.ts'
+import { t, activeLocaleId } from './locales.ts'
 import { changeReversible } from '../reversible.ts'
 import {
   currentFileReviewSeed,
@@ -63,6 +66,15 @@ const SUCCESS_NOTICE_DURATION = 3000
 const ERROR_NOTICE_DURATION = 8000
 /** Grouped counts, matching the built-in card's own number formatting. */
 const GROUPED = new Intl.NumberFormat('en-US')
+/** A shared empty hunk list, so a closed row hands the renderer a stable value. */
+const EMPTY_HUNKS: readonly NativeDiffHunk[] = []
+
+/** One entry of the expanded-row hunk cache: what it was built from, and what it built. */
+interface CachedHunks {
+  readonly diffs: readonly ProducedFileDiff[]
+  readonly anchors: HunkAnchorLookup
+  readonly hunks: readonly NativeDiffHunk[]
+}
 
 /** Tab component props (a narrowing of better-sidebar's TabComponentProps). */
 export interface FileReviewTabProps {
@@ -266,13 +278,20 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
     // its empty state and re-derives once a snapshot is available.
     conversationSource = undefined
   }
+  // A hidden tab derives nothing. Subscribing while the panel is closed would
+  // re-render the whole body — and re-run every derivation below — on each
+  // streaming event of a turn nobody is looking at. `subscribe` changes identity
+  // with `visible`, which is exactly what makes React re-subscribe and re-read
+  // the snapshot the moment the panel opens again.
   const subscribe = useCallback(
-    (listener: () => void) => conversationSource?.subscribe(listener) ?? (() => {}),
-    [conversationSource],
+    (listener: () => void) => (
+      visible ? (conversationSource?.subscribe(listener) ?? (() => {})) : (() => {})
+    ),
+    [conversationSource, visible],
   )
   const snapshot = useSyncExternalStore(
     subscribe,
-    () => conversationSource?.getSnapshot() ?? null,
+    () => (visible ? (conversationSource?.getSnapshot() ?? null) : null),
   )
 
   // Code Mode (run_code) roots and their Host-recorded mutations: nested
@@ -432,6 +451,37 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
     () => [...mainTurns, ...archivedVisible],
     [mainTurns, archivedVisible],
   )
+  // Hunks for every expanded row, built once per (change set, anchors) rather
+  // than inside the row's render. The comparison renderer memoizes its syntax
+  // highlighting on the hunk list's identity, so an array rebuilt on every
+  // render re-highlighted every open diff whenever any unrelated state changed
+  // (a notice, a pending status, another row expanding).
+  //
+  // The cache compares the hunks BY VALUE: a streaming turn republishes the
+  // whole derivation on every token flush, so `file.diffs` is a fresh array of
+  // fresh objects each time even when a file did not change. Keying on identity
+  // alone would therefore miss for exactly the case this exists to protect.
+  // Recording the result during render is safe — it is a pure function of this
+  // render's inputs, so a discarded render leaves a correct entry behind.
+  const hunksCache = useRef(new Map<string, CachedHunks>())
+  const hunksByKey = useMemo(() => {
+    const previous = hunksCache.current
+    const next = new Map<string, CachedHunks>()
+    const hunks = new Map<string, readonly NativeDiffHunk[]>()
+    for (const turn of renderedTurns) {
+      for (const file of turn.files) {
+        const key = stateKey(turn.turn, file.path)
+        if (!expanded.has(key) || file.deleted === true || file.diffs.length === 0) continue
+        const cached = previous.get(key)
+        const reused = cached !== undefined && cached.anchors === anchors && sameDiffs(cached.diffs, file.diffs)
+        const own = reused ? cached.hunks : toNativeHunks(file.diffs, 3, anchors)
+        hunks.set(key, own)
+        next.set(key, { diffs: file.diffs, anchors, hunks: own })
+      }
+    }
+    hunksCache.current = next
+    return hunks
+  }, [renderedTurns, expanded, anchors])
   const flat = useMemo<FlatChange[]>(
     () => renderedTurns.flatMap(turn => turn.files.map(file => ({
       turn: turn.turn, path: file.path, diffs: file.diffs,
@@ -439,16 +489,31 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
     }))),
     [renderedTurns],
   )
-  // Deleted entries have nothing to inspect or toggle on the Host side.
+  // Deleted entries have nothing to inspect or toggle on the Host side, and a
+  // change the Host would refuse needs no round trip either: it answers
+  // `unsupported` for one before reading anything, and this tab applies the very
+  // same rule (`src/reversible.ts`) locally. Skipping both keeps the request down
+  // to the hunks that can actually be inspected — a `write` overwrite carries the
+  // whole file as its `newText`, and that is precisely the payload every status
+  // refresh used to ship.
   const inspectable = useMemo(
-    () => flat.filter(item => item.deleted !== true),
+    () => flat.filter(item => item.deleted !== true && changeReversible(item.path, item.diffs)),
     [flat],
   )
-  // Stable content key: the inspect effect re-fires only when the change SET
-  // changes, not on every token-flush snapshot identity bump.
+  // Stable content key for the scroll replay: the scroll re-arms only when the
+  // change SET changes, not on every token-flush snapshot identity bump.
   const flatKey = useMemo(
     () => flat.map(item => `${item.turn}|${item.path}|${item.diffs.length}`).join(';'),
     [flat],
+  )
+  // The inspect effect's own key, derived from the list it actually sends. It is
+  // NOT `flatKey`: `inspectable` additionally drops every change the Host would
+  // refuse, so a file can leave or enter the request while `flatKey` — which is
+  // built from `flat` — stays byte-identical. Keying on `flatKey` there left the
+  // previous answer in `states` for a row that had become unsupported.
+  const inspectKey = useMemo(
+    () => inspectable.map(item => `${item.turn}|${item.path}|${item.diffs.length}`).join(';'),
+    [inspectable],
   )
   // Manual refresh drives BOTH async sources, so its enable/spin state has to
   // cover both: the `recorded` fetch (needs roots) and the `status` inspection
@@ -495,8 +560,15 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
   // index would silently select an unrelated file (index 3 of the previous turn
   // is not index 3 of this one). Restart at the newest turn's first file, which
   // is what the built-in per-turn tab shows when it switches turns.
+  //
+  // A visible-only derivation reports `null` while the panel is closed, and that
+  // is not a change either: resetting on it threw the user's selection away every
+  // time the tab was hidden and reopened.
   const latestTurnNumber = turns.length === 0 ? null : turns[turns.length - 1]!.turn
+  const selectedTurnRef = useRef<number | null>(null)
   useEffect(() => {
+    if (latestTurnNumber === null || selectedTurnRef.current === latestTurnNumber) return
+    selectedTurnRef.current = latestTurnNumber
     setSelectedIndex(0)
     setMenuOpen(false)
   }, [latestTurnNumber])
@@ -677,7 +749,7 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
       window.clearTimeout(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, flatKey, statusVersion, invoke])
+  }, [visible, inspectKey, statusVersion, invoke])
 
   const mergeResultStates = useCallback((
     items: readonly FlatChange[],
@@ -807,15 +879,18 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
   const renderFile = (turn: TurnFileChanges, file: SessionFileChange) => {
     const key = stateKey(turn.turn, file.path)
     const isOpen = expanded.has(key)
-    const state = states.get(key)
     const reversible = isReversible(file)
+    // A change the Host refuses is `unsupported` by the shared rule, so it never
+    // reaches the inspector and its badge comes from that rule directly.
+    const state = reversible ? states.get(key) : 'unsupported'
     const fileAction: FileReviewAction = state === 'undone' ? 'redo' : 'undo'
     const fileBusy = busyKey === key
     const stats = summarizeDiffs(file.diffs)
-    // Built once and shared with the render; the renderer itself decides
-    // whether a one-sided change can use the side-by-side layout. The anchors
-    // are what turn fragment-relative counts into the file's own line numbers.
-    const hunks = isOpen ? toNativeHunks(file.diffs, 3, anchors) : []
+    // Built once per (change set, anchors) and shared with the render; the
+    // renderer itself decides whether a one-sided change can use the
+    // side-by-side layout. The anchors are what turn fragment-relative counts
+    // into the file's own line numbers.
+    const hunks = hunksByKey.get(key) ?? EMPTY_HUNKS
     // The diff body's id for the toggle's `aria-controls`; turn-scoped so a
     // path changed in two turns cannot collide.
     const diffId = `file-review-diff-${turn.turn}-${encodeURIComponent(file.path)}`
@@ -881,15 +956,12 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
                 // says so — the body must not contradict it.
                 ? (
                   <NativeDiff
-                    hunks={[]}
+                    hunks={EMPTY_HUNKS}
                     path={file.path}
                     split={split}
                     wrap={wrap}
                     status="missing"
-                    labels={{
-                      ...diffLabels,
-                      missing: missingMessage(file.deleted === true, t('deletedHint'), diffLabels.missing),
-                    }}
+                    labels={file.deleted === true ? missingLabels.deleted : missingLabels.other}
                   />
                 )
                 : (
@@ -909,15 +981,44 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
     )
   }
 
-  // One stable label set for every comparison this tab draws.
-  const diffLabels: NativeDiffLabels = {
+  // One stable label set for every comparison this tab draws. The comparison is
+  // memoized, so a label object rebuilt per render would defeat that; the active
+  // locale is the only input that can change these strings.
+  const localeId = activeLocaleId()
+  const diffLabels = useMemo<NativeDiffLabels>(() => ({
     created: t('diffCreated'),
     deleted: t('diffDeleted'),
     unchanged: t('diffUnchanged'),
     truncated: count => t('diffTruncated', { count }),
     loading: t('diffLoading'),
     missing: t('diffMissing'),
-  }
+  }), [localeId])
+  // The two "nothing to draw" variants each keep a stable label object of their
+  // own, so a missing comparison is memoized like any other.
+  const missingLabels = useMemo(() => ({
+    deleted: {
+      ...diffLabels,
+      missing: missingMessage(true, t('deletedHint'), diffLabels.missing),
+    },
+    other: {
+      ...diffLabels,
+      missing: missingMessage(false, t('deletedHint'), diffLabels.missing),
+    },
+  }), [diffLabels, localeId])
+  // The selector's entries, built once per file list instead of on every render.
+  const menuItems = useMemo(() => sessionFiles.map((entry, at) => ({
+    id: String(at),
+    label: (
+      <span className={css.item}>
+        <span className={css.itemPath}>{entry.path}</span>
+        <span className={css.itemCounts}>
+          {entry.deleted === true
+            ? <span className={css.label}>{t('deleted')}</span>
+            : <Counts stats={summarizeDiffs(entry.diffs)} />}
+        </span>
+      </span>
+    ),
+  })), [sessionFiles, localeId])
 
   return (
     <div className={css.root} data-changes-review="" data-file-review-tab="">
@@ -948,19 +1049,7 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
                   <IconChevronDownOutlineRegular size={12} />
                 </button>
               )}
-              items={sessionFiles.map((entry, at) => ({
-                id: String(at),
-                label: (
-                  <span className={css.item}>
-                    <span className={css.itemPath}>{entry.path}</span>
-                    <span className={css.itemCounts}>
-                      {entry.deleted === true
-                        ? <span className={css.label}>{t('deleted')}</span>
-                        : <Counts stats={summarizeDiffs(entry.diffs)} />}
-                    </span>
-                  </span>
-                ),
-              }))}
+              items={menuItems}
               selectedId={String(selectedIndex)}
               onSelect={(id) => { selectFile(Number(id)) }}
             />

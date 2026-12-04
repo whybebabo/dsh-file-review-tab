@@ -45,8 +45,13 @@ export interface NativeDiffProps {
 }
 /**
  * Render one file comparison.
+ *
+ * Memoized on purpose: a comparison can be thousands of lines, and the tab's own
+ * state (an unrelated row expanding, a pending status, a notice) must not
+ * reconcile that DOM again. Callers keep `hunks` and `labels` referentially
+ * stable for the same reason.
  * @param props - hunks, view mode, labels and the optional note.
  * @returns The comparison body, in the layout the mode selects.
  */
-export declare function NativeDiff({ hunks, path, split, wrap, note, status, labels, }: NativeDiffProps): import("react").JSX.Element;
+export declare const NativeDiff: import("react").NamedExoticComponent<NativeDiffProps>;
 //# sourceMappingURL=NativeDiff.d.ts.map

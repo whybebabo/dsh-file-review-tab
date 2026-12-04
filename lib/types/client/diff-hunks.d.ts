@@ -51,7 +51,12 @@ export declare function isOneSided(hunks: readonly NativeDiffHunk[]): boolean;
  * {@link HunkAnchor}) and this is where they enter the drawing.
  */
 export declare function pairLines(diff: ProducedFileDiff, anchor?: HunkAnchor | undefined): DiffLine[];
-/** Count added and removed lines using the viewer's exact line-diff algorithm. */
+/**
+ * Count added and removed lines using the viewer's exact line-diff algorithm.
+ *
+ * The counts ride the same per-hunk memo the pairing uses, so a re-render costs
+ * a map lookup per hunk instead of a fresh Myers diff.
+ */
 export declare function summarizeDiffs(diffs: readonly ProducedFileDiff[]): DiffStats;
 /**
  * Derive the comparison note from the recorded change rather than hunk count alone.
@@ -92,6 +97,23 @@ export type HunkAnchorLookup = ReadonlyMap<string, readonly HunkAnchor[]>;
  * @returns the hunks to render, in order.
  */
 export declare function toNativeHunks(diffs: readonly ProducedFileDiff[], contextLines?: number, anchors?: HunkAnchorLookup | undefined): NativeDiffHunk[];
+/**
+ * Whether two hunk lists describe the same change set.
+ *
+ * Every producer rebuilds these arrays on each conversation snapshot — the tab
+ * re-derives a session per event, and the re-stamping in `appendMutation`
+ * spreads each hunk into a fresh object — so object identity does not survive a
+ * render even when nothing about the change moved. Comparing the fields
+ * {@link toNativeHunks} actually reads is what lets a memoized comparison keep
+ * its identity (and skip re-highlighting) across a streaming turn.
+ *
+ * `mutation` and `seq` are deliberately ignored: they order settlements, and the
+ * hunks drawn for a file do not depend on them.
+ * @param previous - the cached list.
+ * @param next - the list this render produced.
+ * @returns true when both would render identically.
+ */
+export declare function sameDiffs(previous: readonly ProducedFileDiff[], next: readonly ProducedFileDiff[]): boolean;
 /** Serialize recorded hunks as one plain-text unified diff. */
 export declare function nativeDiffText(hunks: readonly NativeDiffHunk[]): string;
 //# sourceMappingURL=diff-hunks.d.ts.map

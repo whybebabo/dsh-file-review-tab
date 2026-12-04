@@ -32,10 +32,10 @@ import type {
 } from '../change-types.ts'
 import { basename, selectProducedFiles, type ProducedFileReview } from './turn-deliverables.ts'
 import type { NS } from './chat-locales.ts'
-import { diffNote, summarizeDiffs, toNativeHunks, type DiffStats } from './diff-hunks.ts'
+import { diffNote, sameDiffs, summarizeDiffs, toNativeHunks, type DiffStats } from './diff-hunks.ts'
 import { changeReversible } from '../reversible.ts'
 import { anchorCalls, useHunkAnchors } from './hunk-anchors.ts'
-import { NativeDiff } from './NativeDiff.tsx'
+import { NativeDiff, type NativeDiffLabels } from './NativeDiff.tsx'
 import { subscribeFileReviewInvalidation } from './deep-link.ts'
 import css from './ProducedCard.module.css'
 import toastCss from './ProducedFiles.module.css'
@@ -152,13 +152,22 @@ function ResultToast({
   readonly openFile: (path: string) => void
   readonly onDone: () => void
 }) {
+  // The dismissal rides a ref so an unrelated re-render of the card cannot
+  // restart the countdown: `onDone` is an inline arrow in the parent, and
+  // depending on it restarted the timer on every render — during streaming a
+  // success toast could outlive its 2s by as long as the turn kept rendering.
+  // The ref is synced in an effect rather than during render, which a discarded
+  // concurrent render would otherwise be able to leave stale. The timer cannot
+  // read it before that effect runs: the delay is three seconds at the least.
+  const onDoneRef = useRef(onDone)
+  useEffect(() => { onDoneRef.current = onDone })
   useEffect(() => {
     const duration = notice.tone === 'success'
       ? SUCCESS_NOTICE_DURATION
       : ERROR_NOTICE_DURATION
-    const timer = window.setTimeout(onDone, duration)
+    const timer = window.setTimeout(() => { onDoneRef.current() }, duration)
     return () => { window.clearTimeout(timer) }
-  }, [notice.tone, onDone])
+  }, [notice.tone])
   return (
     <div
       className={`${toastCss.toast} ${notice.tone === 'success' ? toastCss.toastSuccess : toastCss.toastError}`}
@@ -236,7 +245,7 @@ function ChangedFilePreview({
   readonly loadHunkAnchors?: ((calls: readonly AnchorCall[]) => Promise<readonly RecordedAnchor[]>) | undefined
   readonly t: ProducedFilesProps['t']
 }) {
-  const diffs = reviews.flatMap(review => review.diffs)
+  const diffs = useMemo(() => reviews.flatMap(review => review.diffs), [reviews])
   // The preview mounts on hover, so this is the first and only lookup for these
   // calls: the numbers go from the fragment's own count to the file's real lines
   // as soon as the Host answers (its answer is cached per session).
@@ -261,8 +270,26 @@ function ChangedFilePreview({
     load,
     reviewSessionId !== undefined && loadHunkAnchors !== undefined,
   )
-  const hunks = toNativeHunks(diffs, 2, anchors)
-  const note = diffNote(diffs, hunks, reviews.every(review => review.deleted === true))
+  // Stable across the card's own re-renders: the comparison memoizes its syntax
+  // highlighting on `hunks`, and the preview is redrawn on every streaming event
+  // while the pointer sits on it. `sameDiffs` is what makes the cache survive a
+  // fresh `reviews` array, which the producer rebuilds on every snapshot.
+  const diffsRef = useRef(diffs)
+  if (!sameDiffs(diffsRef.current, diffs)) diffsRef.current = diffs
+  const stableDiffs = diffsRef.current
+  const hunks = useMemo(() => toNativeHunks(stableDiffs, 2, anchors), [stableDiffs, anchors])
+  const deleted = useMemo(() => reviews.every(review => review.deleted === true), [reviews])
+  const note = useMemo(() => diffNote(stableDiffs, hunks, deleted), [stableDiffs, hunks, deleted])
+  // One label object per locale: `t` is the locale binding, so a language switch
+  // produces a new function and the comparison re-renders with the new copy.
+  const labels = useMemo<NativeDiffLabels>(() => ({
+    created: t('diff.created'),
+    deleted: t('diff.deleted'),
+    unchanged: t('diff.unchanged'),
+    truncated: count => t('diff.truncated', { count }),
+    loading: t('diff.loading'),
+    missing: t('diff.missing'),
+  }), [t])
   return (
     <div className={css.preview} data-changes-hover-preview="">
       <div className={css.previewHeader}>
@@ -275,14 +302,7 @@ function ChangedFilePreview({
           split={false}
           wrap={false}
           note={note}
-          labels={{
-            created: t('diff.created'),
-            deleted: t('diff.deleted'),
-            unchanged: t('diff.unchanged'),
-            truncated: count => t('diff.truncated', { count }),
-            loading: t('diff.loading'),
-            missing: t('diff.missing'),
-          }}
+          labels={labels}
         />
       </div>
     </div>

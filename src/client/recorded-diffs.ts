@@ -7,7 +7,7 @@
  * Host undo service applies.
  */
 import { diffArrays } from 'diff'
-import type { ProducedFileDiff } from '../change-types.ts'
+import type { ProducedFileDiff, RecordedMutation } from '../change-types.ts'
 import { diffContentLines } from './diff-text.ts'
 
 /** Unchanged lines kept around each change run, matching unified-diff taste. */
@@ -145,4 +145,25 @@ export function diffsFromBeforeAfter(
       oldStart: hunkEntry.oldStart,
       newStart: hunkEntry.newStart,
     }))
+}
+
+/**
+ * The hunks of one recorded mutation, memoized on the mutation object.
+ *
+ * The tab re-merges the recorded channel on every conversation snapshot, and a
+ * long `run_code` publishes a fresh snapshot per token flush — rebuilding every
+ * mutation's hunks from its full before/after each time made a streaming turn
+ * cost a full Myers diff per recorded mutation per event. Recorded mutations are
+ * immutable snapshots of one settlement, so their hunks never change and the
+ * object identity is a safe cache key.
+ */
+const recordedHunks = new WeakMap<RecordedMutation, readonly ProducedFileDiff[]>()
+
+/** {@link diffsFromBeforeAfter} for one recorded mutation, computed once. */
+export function recordedDiffsOf(mutation: RecordedMutation): readonly ProducedFileDiff[] {
+  const hit = recordedHunks.get(mutation)
+  if (hit !== undefined) return hit
+  const computed = diffsFromBeforeAfter(mutation.path, mutation.before, mutation.after)
+  recordedHunks.set(mutation, computed)
+  return computed
 }

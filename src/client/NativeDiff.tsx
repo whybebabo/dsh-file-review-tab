@@ -12,7 +12,7 @@
  * the whole app instead of per plugin.
  */
 
-import { useMemo, useRef } from 'react'
+import { memo, useMemo, useRef } from 'react'
 import type { UIEvent } from 'react'
 import {
   languageForPath, useCodeHighlighter,
@@ -104,11 +104,17 @@ function hunkRows(hunk: NativeDiffHunk): DiffRow[] {
   })
 }
 
+/** One hunk with its numbered rows, computed once and shared by every consumer. */
+interface PreparedHunk {
+  readonly hunk: NativeDiffHunk
+  readonly rows: readonly DiffRow[]
+}
+
 /**
  * Pair a hunk's lines for the side-by-side view: each run of deletions aligns
  * with the run of additions that follows it, row by row.
  */
-function splitRows(hunk: NativeDiffHunk): SplitRow[] {
+function splitRows(hunkRows: readonly DiffRow[]): SplitRow[] {
   const rows: SplitRow[] = []
   let dels: SplitCell[] = []
   let adds: SplitCell[] = []
@@ -124,7 +130,7 @@ function splitRows(hunk: NativeDiffHunk): SplitRow[] {
     dels = []
     adds = []
   }
-  for (const row of hunkRows(hunk)) {
+  for (const row of hunkRows) {
     if (row.kind === 'del') {
       dels.push({ no: row.old ?? 0, text: row.text, kind: 'del' })
     } else if (row.kind === 'add') {
@@ -175,13 +181,13 @@ interface HunkHighlights {
 
 /** Highlight both sides of every kept hunk. */
 function hunkHighlights(
-  hunks: readonly NativeDiffHunk[],
+  prepared: readonly PreparedHunk[],
   highlighter: (code: string) => HighlightSpan[][] | undefined,
 ): HunkHighlights[] {
-  return hunks.map((hunk) => {
-    const rows = hunkRows(hunk)
-    return { old: highlightedSide(rows, 'old', highlighter), new: highlightedSide(rows, 'new', highlighter) }
-  })
+  return prepared.map((entry) => ({
+    old: highlightedSide(entry.rows, 'old', highlighter),
+    new: highlightedSide(entry.rows, 'new', highlighter),
+  }))
 }
 
 /** Trim hunks to the native line budget, shortening the last one if needed. */
@@ -227,13 +233,13 @@ function DiffText({ text, spans }: {
  * that guard the two columns ping-pong updates; native suppresses elastic
  * overscroll on the columns for the same reason.
  */
-function SplitColumns({ hunks, highlights }: {
-  readonly hunks: readonly NativeDiffHunk[]
+function SplitColumns({ prepared, highlights }: {
+  readonly prepared: readonly PreparedHunk[]
   readonly highlights: readonly HunkHighlights[]
 }) {
   const paired = useMemo(
-    () => hunks.map(hunk => ({ header: hunkHeader(hunk), rows: splitRows(hunk) })),
-    [hunks],
+    () => prepared.map(entry => ({ header: hunkHeader(entry.hunk), rows: splitRows(entry.rows) })),
+    [prepared],
   )
   const columns = useRef<Record<'left' | 'right', HTMLDivElement | null>>({
     left: null, right: null,
@@ -294,10 +300,15 @@ function SplitColumns({ hunks, highlights }: {
 
 /**
  * Render one file comparison.
+ *
+ * Memoized on purpose: a comparison can be thousands of lines, and the tab's own
+ * state (an unrelated row expanding, a pending status, a notice) must not
+ * reconcile that DOM again. Callers keep `hunks` and `labels` referentially
+ * stable for the same reason.
  * @param props - hunks, view mode, labels and the optional note.
  * @returns The comparison body, in the layout the mode selects.
  */
-export function NativeDiff({
+export const NativeDiff = memo(function NativeDiff({
   hunks, path, split, wrap, note, status, labels,
 }: NativeDiffProps) {
   // Native's non-content states short-circuit before any hunk work, so a
@@ -316,7 +327,7 @@ export function NativeDiff({
     note={note}
     labels={labels}
   />
-}
+})
 
 /** The hunks of a comparison with their line numbers, unified or side by side. */
 function TextDiff({
@@ -324,14 +335,28 @@ function TextDiff({
 }: NativeDiffProps) {
   const highlighter = useCodeHighlighter(languageForPath(path))
   const { hunks: kept, truncated } = useMemo(() => renderedHunks(hunks), [hunks])
+  // One numbering pass per hunk, shared by the highlighter, the unified rows and
+  // the side-by-side pairing — the rows were previously rebuilt two or three
+  // times per hunk per render.
+  const prepared = useMemo<readonly PreparedHunk[]>(
+    () => kept.map(hunk => ({ hunk, rows: hunkRows(hunk) })),
+    [kept],
+  )
   const highlights = useMemo(
-    () => hunkHighlights(kept, highlighter),
-    [kept, highlighter],
+    () => hunkHighlights(prepared, highlighter),
+    [prepared, highlighter],
   )
   // Native suppresses the side-by-side layout for a one-sided change (a pure
   // creation or deletion, where there is nothing to pair) without changing the
   // requested mode, so this lives here rather than at the call sites.
-  const effectiveSplit = split && !isOneSided(hunks)
+  const oneSided = useMemo(() => isOneSided(hunks), [hunks])
+  const effectiveSplit = split && !oneSided
+  const pairedRows = useMemo(
+    // Only the wrapped split body reads these: the unwrapped one hands the same
+    // work to `SplitColumns`, which pairs the rows itself.
+    () => (effectiveSplit && wrap ? prepared.map(entry => splitRows(entry.rows)) : undefined),
+    [prepared, effectiveSplit, wrap],
+  )
 
   return (
     <div
@@ -359,15 +384,15 @@ function TextDiff({
       )}
       {effectiveSplit && !wrap
         ? (
-          <SplitColumns hunks={kept} highlights={highlights} />
+          <SplitColumns prepared={prepared} highlights={highlights} />
         )
-        : kept.map((hunk, position) => {
+        : prepared.map((entry, position) => {
           const highlighted = highlights[position]
           return (
             <section key={position} className={css.hunk}>
-              <div className={css.hunkHeader} data-diff-hunk-header="">{hunkHeader(hunk)}</div>
+              <div className={css.hunkHeader} data-diff-hunk-header="">{hunkHeader(entry.hunk)}</div>
               {effectiveSplit
-                ? splitRows(hunk).map((row, at) => (
+                ? (pairedRows?.[position] ?? []).map((row, at) => (
                   <div
                     key={at}
                     className={css.splitLine}
@@ -389,7 +414,7 @@ function TextDiff({
                     </span>
                   </div>
                 ))
-                : hunkRows(hunk).map((row, at) => (
+                : entry.rows.map((row, at) => (
                   <div key={at} className={`${css.line} ${css[row.kind]}`} data-diff-line={row.kind}>
                     <span className={css.number}>{row.old ?? ''}</span>
                     <span className={css.number}>{row.new ?? ''}</span>

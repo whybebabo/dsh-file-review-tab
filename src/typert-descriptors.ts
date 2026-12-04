@@ -27,12 +27,25 @@ function lazySchema(build: () => z.ZodType): () => TypertSchema {
   return () => (value ??= build())
 }
 
+/**
+ * Memoize one schema behind a factory.
+ *
+ * The browser half imports these descriptors to mount the Remote, and building
+ * twelve Zod schemas at module load is work every plugin load pays whether or
+ * not a single request is ever encoded — the same laziness DSH's own generated
+ * client contributions apply.
+ */
+function lazy<T>(build: () => T): () => T {
+  let value: T | undefined
+  return () => (value ??= build())
+}
+
 /** One strict codec over a lazily materialized Zod schema. */
 function strictCodec(typeSymbol: string, build: () => z.ZodType): TypertCodec {
   return { mode: 'strict', typeSymbol, create: lazySchema(build) }
 }
 
-const diffSchema = z.object({
+const diffSchema = lazy(() => z.object({
   path: z.string(),
   oldText: z.string().nullable(),
   newText: z.string(),
@@ -47,86 +60,86 @@ const diffSchema = z.object({
    * coordinates the Host recorded for it. Ignored by the apply side.
    */
   callId: z.string().optional(),
-})
+}))
 
-const requestSchema = z.object({
+const requestSchema = lazy(() => z.object({
   action: z.enum(['undo', 'redo']),
-  files: z.array(z.object({ path: z.string(), diffs: z.array(diffSchema) })),
-})
+  files: z.array(z.object({ path: z.string(), diffs: z.array(diffSchema()) })),
+}))
 
-const resultSchema = z.object({
+const resultSchema = lazy(() => z.object({
   files: z.array(z.object({
     path: z.string(),
     state: z.enum(['applied', 'undone', 'conflict', 'unsupported', 'error']),
     changed: z.boolean(),
     reason: z.string().optional(),
   })),
-})
+}))
 
 const agentCodec = strictCodec(
   '@deepseek-ai/dsh-session/types#SessionId',
   () => z.intersection(z.string(), z.unknown()),
 )
 
-const requestCodec = strictCodec(`${PACKAGE_NAME}#FileReviewRequest`, () => requestSchema)
+const requestCodec = strictCodec(`${PACKAGE_NAME}#FileReviewRequest`, () => requestSchema())
 
-const resultCodec = strictCodec(`${PACKAGE_NAME}#FileReviewResult`, () => resultSchema)
+const resultCodec = strictCodec(`${PACKAGE_NAME}#FileReviewResult`, () => resultSchema())
 
-const recordedMutationSchema = z.object({
+const recordedMutationSchema = lazy(() => z.object({
   rootCallId: z.string(),
   name: z.string(),
   path: z.string(),
   before: z.string().nullable(),
   after: z.string(),
-})
+}))
 
-const recordedRequestSchema = z.object({
+const recordedRequestSchema = lazy(() => z.object({
   rootCallIds: z.array(z.string()),
-})
+}))
 
-const recordedResultSchema = z.object({
-  mutations: z.array(recordedMutationSchema),
-})
+const recordedResultSchema = lazy(() => z.object({
+  mutations: z.array(recordedMutationSchema()),
+}))
 
-const recordedRequestCodec = strictCodec(`${PACKAGE_NAME}#RecordedRequest`, () => recordedRequestSchema)
+const recordedRequestCodec = strictCodec(`${PACKAGE_NAME}#RecordedRequest`, () => recordedRequestSchema())
 
-const recordedResultCodec = strictCodec(`${PACKAGE_NAME}#RecordedResult`, () => recordedResultSchema)
+const recordedResultCodec = strictCodec(`${PACKAGE_NAME}#RecordedResult`, () => recordedResultSchema())
 
-const hunkAnchorSchema = z.object({
+const hunkAnchorSchema = lazy(() => z.object({
   // A pure insertion at the top of a new file reports oldStart 0, which is a
   // coordinate, not a line: the old side simply has none.
   oldStart: z.number().int().min(0),
   newStart: z.number().int().min(1),
-})
+}))
 
-const recordedAnchorSchema = z.object({
+const recordedAnchorSchema = lazy(() => z.object({
   callId: z.string(),
   path: z.string(),
-  anchors: z.array(hunkAnchorSchema),
-})
+  anchors: z.array(hunkAnchorSchema()),
+}))
 
-const anchorHunkSchema = z.object({
+const anchorHunkSchema = lazy(() => z.object({
   oldText: z.string().nullable(),
   newText: z.string(),
-})
+}))
 
-const anchorCallSchema = z.object({
+const anchorCallSchema = lazy(() => z.object({
   callId: z.string(),
   path: z.string(),
-  hunks: z.array(anchorHunkSchema),
-})
+  hunks: z.array(anchorHunkSchema()),
+}))
 
-const anchorRequestSchema = z.object({
-  calls: z.array(anchorCallSchema),
-})
+const anchorRequestSchema = lazy(() => z.object({
+  calls: z.array(anchorCallSchema()),
+}))
 
-const anchorResultSchema = z.object({
-  anchors: z.array(recordedAnchorSchema),
-})
+const anchorResultSchema = lazy(() => z.object({
+  anchors: z.array(recordedAnchorSchema()),
+}))
 
-const anchorRequestCodec = strictCodec(`${PACKAGE_NAME}#AnchorRequest`, () => anchorRequestSchema)
+const anchorRequestCodec = strictCodec(`${PACKAGE_NAME}#AnchorRequest`, () => anchorRequestSchema())
 
-const anchorResultCodec = strictCodec(`${PACKAGE_NAME}#AnchorResult`, () => anchorResultSchema)
+const anchorResultCodec = strictCodec(`${PACKAGE_NAME}#AnchorResult`, () => anchorResultSchema())
 
 function descriptor(method: 'status' | 'apply'): InvocationDescriptor {
   return {

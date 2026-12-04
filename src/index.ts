@@ -18,7 +18,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { FileReviewService } from './file-review-service.ts'
-import { hunkAnchors } from './hunk-anchors.ts'
 
 export type * from './change-types.ts'
 export { FileReviewService, transformFile } from './file-review-service.ts'
@@ -87,10 +86,18 @@ export function apply(ctx: Context): void {
       // them, so this hook is the last point where a hunk's absolute lines still
       // exist. Recording it is what lets the tab and the chat preview number a
       // change by the file's real lines instead of a per-hunk counter.
-      service.recordAnchors(exec.agent, {
+      //
+      // The coordinates are QUEUED rather than computed here: they cost a full
+      // diff over the before/after pair, and doing that inside the tool waterfall
+      // stalled the host for seconds on a whole-file `write`. The service keeps
+      // the settlement's text only until the queued flush runs (and computes it
+      // on demand if a client asks sooner), so the coordinates stay those of the
+      // settlement.
+      service.recordAnchorsDeferred(exec.agent, {
         callId: String(exec.callId),
         path: candidate.path,
-        anchors: hunkAnchors(before, candidate.after),
+        before,
+        after: candidate.after,
       })
       // Model-direct mutations are already reviewable through conversation views;
       // only nested dispatches (run_code sub-calls) also need the host-side
