@@ -7,10 +7,50 @@
  * `{ id, order }` registration is accepted and that a chain-shaped
  * registration would NOT have been a valid list entry.
  *
+ * WHERE THE CLASS LIVES: through dsh 0.2.x `SlotCore` was a root export of
+ * `@deepseek-ai/dsh-client-ui-slots`. In 0.3.0 the package root became the
+ * Host-side no-op row (`apply` only, see its `src/index.js`) and every slot
+ * export moved to the `/client` subpath — a browser bundle that begins with
+ * `window.__ModuleLoader__.load({ id, factory })`. Node cannot `import` that
+ * (no `window`, and the id must match the loader's key), so this loads it the
+ * way the Web plugin loader does: stub the module loader, evaluate the source,
+ * take the factory's exports.
+ *
  * Runs standalone (no build required):
  *   node test/slot-registration.mjs
  */
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+
+/** The slot core, as the browser module system would hand it to a plugin. */
+function loadSlotCore() {
+  const bundle = require.resolve('@deepseek-ai/dsh-client-ui-slots/client')
+  const source = readFileSync(bundle, 'utf8')
+  let exports
+  const previous = globalThis.window
+  globalThis.window = {
+    __ModuleLoader__: {
+      load({ factory }) {
+        // The slot core is self-contained: its bundle issues no `require`.
+        exports = factory(() => {
+          throw new Error('the slot core bundle asked for an external module')
+        })
+      },
+    },
+  }
+  try {
+    new Function(source)()
+  } finally {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  }
+  if (exports === undefined) throw new Error('the slot core bundle never called the module loader')
+  return exports
+}
+
+const { SlotCore } = loadSlotCore()
 
 let failures = 0
 const check = (name, fn) => {
