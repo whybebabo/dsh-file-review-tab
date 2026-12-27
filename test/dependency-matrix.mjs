@@ -12,7 +12,7 @@
  *
  * It also pins the two facts this port depends on and that no type check states:
  * `@deepseek-ai/cordis` has to stay inside the DSH release's own cordis range
- * (4.2.0 for DSH 0.3.0-rc.1), and every `@deepseek-ai/*` package the plugin
+ * (4.3.0 for DSH 0.4.0-rc.1), and every `@deepseek-ai/*` package the plugin
  * touches has to be developed AND declared as a peer at the same version.
  *
  * Runs standalone (no build required):
@@ -63,8 +63,8 @@ function installedVersion(name) {
 
 // The release the pins below are expected to agree on. Kept as a literal rather
 // than derived: this assertion is the one place that spells out "the port
-// targets 0.3.0-rc.1", so a future bump has to touch it deliberately.
-const TARGET_DSH = '0.3.0-rc.1'
+// targets 0.4.0-rc.1", so a future bump has to touch it deliberately.
+const TARGET_DSH = '0.4.0-rc.1'
 
 check(`every devDependency DSH package is pinned to ${TARGET_DSH}`, () => {
   if (devDsh.length === 0) throw new Error('no DSH devDependencies declared')
@@ -77,8 +77,8 @@ check(`every devDependency DSH package is pinned to ${TARGET_DSH}`, () => {
 check(`every DSH peer range names ${TARGET_DSH}`, () => {
   if (peerDsh.length === 0) throw new Error('no DSH peerDependencies declared')
   // A caret on a prerelease admits only that minor's prereleases and its
-  // release (`^0.3.0-rc.1` => 0.3.x), which is exactly the intended contract:
-  // a plugin built against 0.3.0-rc.1 must not install onto 0.2.x.
+  // release (`^0.4.0-rc.1` => 0.4.x), which is exactly the intended contract:
+  // a plugin built against 0.4.0-rc.1 must not install onto 0.3.x.
   const wrong = peerDsh.filter(([, spec]) => spec !== `^${TARGET_DSH}`)
   if (wrong.length > 0) {
     throw new Error(wrong.map(([name, spec]) => `${name}@${spec}`).join(', '))
@@ -105,15 +105,26 @@ check(`the installed tree matches the pins (${TARGET_DSH})`, () => {
 })
 
 check('cordis is the release DSH itself peers on', () => {
-  // DSH 0.3.0-rc.1 declares `@deepseek-ai/cordis: ~4.2.0` on every client
+  // DSH 0.4.0-rc.1 declares `@deepseek-ai/cordis: ~4.3.0` on every client
   // package. Two cordis copies in one runtime is not a degradation: the slot and
   // service registries are per-instance, so a mismatch means `inject` never
   // resolves. The peer must therefore be a tilde on the same minor DSH uses.
-  const expected = '~4.2.0'
+  const expected = '~4.3.0'
   const declared = pkg.peerDependencies?.['@deepseek-ai/cordis']
   if (declared !== expected) throw new Error(`peer cordis is ${declared}, expected ${expected}`)
   const installed = installedVersion('@deepseek-ai/cordis')
-  if (installed !== '4.2.0') throw new Error(`cordis installed at ${installed}, expected 4.2.0`)
+  if (installed !== '4.3.0') throw new Error(`cordis installed at ${installed}, expected 4.3.0`)
+})
+
+check('React and Better Sidebar match the RC web profile', () => {
+  for (const [name, version, peer] of [
+    ['react', '19.3.1', '^19.3.1'],
+    ['dsh-better-sidebar', '0.36.0', '>=0.36.0'],
+  ]) {
+    if (pkg.peerDependencies[name] !== peer || installedVersion(name) !== version) {
+      throw new Error(`${name} must declare ${peer} and be tested at ${version}`)
+    }
+  }
 })
 
 check('no DSH package rides in as a runtime dependency', () => {

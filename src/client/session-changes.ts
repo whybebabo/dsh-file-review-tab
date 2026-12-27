@@ -6,7 +6,7 @@
  * the tool-private result metadata (`meta.diffs`). This module folds those
  * into per-turn file changes for the sidebar tab, walking the settled tool
  * nodes and, recursively, their Code Mode (`run_code`) sub-calls. Turn
- * attribution still rides the Chat snapshot's `turnEnds` / live counters.
+ * attribution follows the Chat row location, then event boundaries for older logs.
  *
  * Client-only and model-free: the vocabulary is the mutation tools' own call
  * arguments and result metadata, never the closing prose.
@@ -175,6 +175,8 @@ function turnAttribution(snapshot: ConversationSnapshot): (seq: number) => { tur
     ?? view?.runningCalls[0]?.turn
     ?? ((ends.at(-1)?.[0] ?? 0) + 1)
   return (seq: number) => {
+    const placement = view?.placements?.get(seq)
+    if (placement) return placement
     for (const [turn, endSeq] of ends) {
       if (endSeq >= seq) return { turn, live: false }
     }

@@ -17,10 +17,10 @@
  *
  * Run after `pnpm build`:  node test/undo-redo.mjs
  */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
+import { workspaceContext } from './workspace-context.mjs'
 import { FileReviewService } from '../lib/index.js'
 import { diffsFromBeforeAfter } from '../src/client/recorded-diffs.ts'
 import { appendMutation } from '../src/mutation-order.ts'
@@ -39,7 +39,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 
 const dir = await mkdtemp(join(tmpdir(), 'frt-undo-'))
 const agent = { id: 'undo-agent', session: { header: { cwd: dir } }, runMaintenance: fn => fn() }
-const service = new FileReviewService(new Context())
+const service = new FileReviewService(workspaceContext())
 
 /** Write one fixture file and return its service-facing change descriptor. */
 const fixture = async (name, diffs, text) => {
@@ -189,6 +189,67 @@ await check('the SERVICE orders settlements by seq, not by array position', asyn
   const redone = await service.apply(agent, { action: 'redo', files: [file] })
   assert(redone.files[0].state === 'applied', `redo said ${redone.files[0].state}: ${redone.files[0].reason ?? ''}`)
   assert(await read('wire.ts') === afterRearEdit, 'redo applied the settlements in array order instead of event order')
+})
+
+await check('status, anchors and undo/redo follow current primary and physical grants', async () => {
+  const base = await realpath(dir)
+  const primary = join(base, 'moved')
+  const other = join(base, 'other')
+  await mkdir(primary)
+  await mkdir(other)
+  const before = 'before\n', after = 'after\n'
+  const options = { primary, extra: [join(base, 'missing'), other] }
+  const live = new FileReviewService(workspaceContext(options))
+  const files = ['active.txt', join(other, 'second.txt')].map(path => ({
+    path, diffs: diffsFromBeforeAfter(path, before, after),
+  }))
+  const names = [join(primary, files[0].path), files[1].path]
+  for (const name of names) await writeFile(name, after)
+  const status = await live.status(agent, { action: 'undo', files })
+  assert(status.files.every(f => f.state === 'applied'), JSON.stringify(status))
+  const calls = files.map(({ path, diffs }, i) => ({ callId: 'live-' + i, path, hunks: diffs }))
+  assert((await live.anchors(agent, { calls })).anchors.length === 2, 'missing multi-directory anchors')
+  for (const action of ['undo', 'redo']) {
+    const result = await live.apply(agent, { action, files })
+    assert(result.files.every(f => f.changed), JSON.stringify(result))
+    for (const name of names) assert(await readFile(name, 'utf8') === (action === 'undo' ? before : after), name)
+  }
+  options.extra = []
+  assert((await live.apply(agent, { action: 'undo', files: files.slice(1) })).files[0].state === 'error', 'stale grant')
+  assert(await readFile(names[1], 'utf8') === after, 'modified file after revocation')
+})
+
+await check('relative traversal, out-of-scope files and symlink escapes are refused', async () => {
+  const base = await realpath(dir)
+  const primary = join(base, 'allowed'), other = join(base, 'extra'), outside = join(base, 'private')
+  for (const name of [primary, other, outside]) {
+    await mkdir(name)
+    await writeFile(join(name, 'f'), 'after\n')
+  }
+  await symlink(outside, join(other, 'link'), 'dir')
+  await symlink(join(outside, 'f'), join(primary, 'linked-file'))
+  await symlink(outside, join(base, 'alias'), 'dir')
+  const live = new FileReviewService(workspaceContext({ primary, extra: [other, join(base, 'alias')] }))
+  const paths = ['../extra/f', join(outside, 'f'), join(other, 'link', 'f'), 'linked-file', join(base, 'alias', 'f')]
+  const files = paths.map(path => ({ path, diffs: diffsFromBeforeAfter(path, 'before\n', 'after\n') }))
+  const result = await live.apply(agent, { action: 'undo', files })
+  assert(result.files.every(f => f.state === 'error'), JSON.stringify(result))
+  for (const name of [primary, other, outside]) assert(await readFile(join(name, 'f'), 'utf8') === 'after\n', name)
+})
+
+await check('remote sessions never touch local files and read-only mode blocks writes', async () => {
+  const path = 'blocked.txt'
+  const files = [await fixture(path, diffsFromBeforeAfter(path, 'before\n', 'after\n'), 'after\n')]
+  const options = { host: { id: 'remote', cwd: dir } }
+  const live = new FileReviewService(workspaceContext(options))
+  const request = { action: 'undo', files }
+  assert((await live.status(agent, request)).files[0].state === 'error', 'read a local file for remote')
+  assert((await live.apply(agent, request)).files[0].state === 'error', 'remote write')
+  delete options.host
+  options.mode = 'read-only'
+  assert((await live.status(agent, request)).files[0].state === 'applied', 'local read blocked')
+  assert((await live.apply(agent, request)).files[0].state === 'error', 'read-only write')
+  assert(await read(path) === 'after\n', 'modified blocked file')
 })
 
 await rm(dir, { recursive: true, force: true })

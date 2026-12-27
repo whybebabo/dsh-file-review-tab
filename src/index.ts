@@ -22,8 +22,8 @@ import { FileReviewService } from './file-review-service.ts'
 export type * from './change-types.ts'
 export { FileReviewService, transformFile } from './file-review-service.ts'
 
-/** No host services are required: the recorder only listens to the tool waterfall. */
-export const inject: string[] = []
+/** File reads and edits require the live host selection and sandbox grants. */
+export const inject = ['workingDirectory', 'sandboxPolicy']
 
 /** Runtime shape of the `tools/post-execute` waterfall arguments we consume. */
 interface PostExecuteCall {

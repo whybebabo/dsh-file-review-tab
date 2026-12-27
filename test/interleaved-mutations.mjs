@@ -19,7 +19,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
+import { workspaceContext } from './workspace-context.mjs'
 import { FileReviewService } from '../lib/index.js'
 import {
   deriveSessionChanges, deriveSessionRoots, mergeRecordedTurns,
@@ -86,7 +86,7 @@ const theFile = (turns) => turns.flatMap(turn => turn.files).find(file => file.p
 
 const dir = await mkdtemp(join(tmpdir(), 'frt-interleave-'))
 const agent = { id: 'interleave-agent', session: { header: { cwd: dir } }, runMaintenance: fn => fn() }
-const service = new FileReviewService(new Context())
+const service = new FileReviewService(workspaceContext())
 const write = text => writeFile(join(dir, 'x.ts'), text, 'utf8')
 const read = () => readFile(join(dir, 'x.ts'), 'utf8')
 

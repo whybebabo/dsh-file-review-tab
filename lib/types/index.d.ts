@@ -17,7 +17,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 export type * from './change-types.ts';
 export { FileReviewService, transformFile } from './file-review-service.ts';
-/** No host services are required: the recorder only listens to the tool waterfall. */
+/** File reads and edits require the live host selection and sandbox grants. */
 export declare const inject: string[];
 /**
  * Record every settled file mutation for the browser-side review surfaces.

@@ -1,21 +1,9 @@
-/**
- * Cross-release ConversationSnapshot compatibility.
- *
- * dsh 0.1.1-rc.2 (and earlier 0.1.0/0.1.1 line): the chat projection is
- * mirrored to TOP-LEVEL legacy fields — `nodes`, `turnTimings`, `turnEnds`,
- * `partial`, `runningCalls` — on `ConversationSnapshot` itself.
- *
- * dsh 0.1.2-alpha.1: those top-level fields are gone; the same slice moved
- * into `views.get('chat').legacy` (ChatSnapshot.legacy: LegacyConversationSlice).
- *
- * Every consumer takes this normalized view, so the plugin works unchanged on
- * both releases. Old snapshots take the zero-cost top-level path; new ones
- * resolve the chat view once per call.
- */
+import type { ChatSnapshot, ToolChatData, ToolResultNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 
-/** The legacy slice shape shared by both releases (Map identity included). */
+/** Settled tools with their owning turns, plus seq boundaries for older logs. */
 export interface NormalizedConversationSnapshot {
   readonly nodes: readonly unknown[]
+  readonly placements?: ReadonlyMap<number, { turn: number; live: boolean }>
   readonly turnEnds: ReadonlyMap<number, number>
   readonly partial: { readonly turn?: number } | null
   readonly runningCalls: readonly { readonly turn?: number }[]
@@ -45,20 +33,49 @@ function legacySlice(value: unknown): NormalizedConversationSnapshot | undefined
 }
 
 /**
- * Normalize either release's ConversationSnapshot into the legacy slice.
- * Returns undefined for non-objects (defensive; the legacy contract returns
- * null instead of a snapshot when unbound).
+ * 0.4 publishes Chat rows through a keyed store. Its values include hidden
+ * rows and are unordered. A root owns its nested dispatches, so only collect
+ * the settled roots here and let session-changes recurse once per root.
  */
+function chatSlice(chat: ChatSnapshot): NormalizedConversationSnapshot | undefined {
+  if (typeof chat.nodes?.values !== 'function' || !chat.timeline?.turns) return undefined
+  const nodes: ToolResultNode[] = []
+  const placements = new Map<number, { turn: number; live: boolean }>()
+  const turnEnds = new Map<number, number>()
+  let partial: NormalizedConversationSnapshot['partial'] = null
+  for (const [turn, location] of chat.timeline.turns) {
+    if (location.end) turnEnds.set(turn, location.end.seq)
+    if (location.status === 'open') partial = { turn }
+  }
+  for (const row of chat.nodes.values()) {
+    if (row.kind !== 'tool-call') continue
+    const root = (row.data as ToolChatData).root
+    if (!('kind' in root) || root.kind !== 'tool-result') continue
+    nodes.push(root)
+    if (row.location.kind === 'step' || row.location.kind === 'turn') {
+      const { turn, status } = row.location.turn
+      if (status !== 'unknown') placements.set(root.seq, { turn, live: status === 'open' })
+    }
+  }
+  nodes.sort((a, b) => a.seq - b.seq)
+  return { nodes, placements, turnEnds, partial, runningCalls: [] }
+}
+
+// DSH publishes a fresh outer snapshot with stable live view readers. Keying
+// this cache by the reader itself would keep the first window forever.
+const normalized = new WeakMap<object, NormalizedConversationSnapshot>()
+
+/** Read the current Chat projection or an older snapshot's compatibility slice. */
 export function normalizeSnapshot(snapshot: unknown): NormalizedConversationSnapshot | undefined {
   if (typeof snapshot !== 'object' || snapshot === null) return undefined
-  const record = snapshot as Record<string, unknown>
-  const direct = legacySlice(record)
+  const hit = normalized.get(snapshot)
+  if (hit) return hit
+  const direct = legacySlice(snapshot)
   if (direct !== undefined) return direct
-  // dsh 0.1.2-alpha.1: ConversationSnapshot { views, activeTargets } — the
-  // chat slice lives at views.get('chat').legacy.
-  const store = viewStore(record.views)
-  if (store === undefined) return undefined
-  const chat = store.get('chat') as Record<string, unknown> | undefined
+  const store = viewStore((snapshot as Record<string, unknown>).views)
+  const chat = store?.get('chat') as (ChatSnapshot & { legacy?: unknown }) | undefined
   if (typeof chat !== 'object' || chat === null) return undefined
-  return legacySlice(chat.legacy)
+  const slice = chatSlice(chat) ?? legacySlice(chat.legacy)
+  if (slice) normalized.set(snapshot, slice)
+  return slice
 }

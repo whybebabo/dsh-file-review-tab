@@ -1,8 +1,8 @@
 # dsh-file-review-tab
 
-> **前置依赖**：DeepSeek Harness web（**0.3.0-rc.1**，本仓库当前在 0.3.0-rc.1 上运行）+ [dsh-better-sidebar](https://github.com/omdsh-dev/DSH-better-sidebar)（≥ 0.19.1，已在 0.33.0 上验证）。仍停留在低版本 DSH 的用户请按 [版本对应](#版本对应) 选择插件版本。
+> **前置依赖**：DeepSeek Harness web（**0.4.0-rc.1**，本仓库当前在 0.4.0-rc.1 上运行）+ [dsh-better-sidebar](https://github.com/omdsh-dev/DSH-better-sidebar)（≥ 0.36.0，已在 0.36.0 上验证）。仍停留在低版本 DSH 的用户请按 [版本对应](#版本对应) 选择插件版本。
 >
-> **Requirements**: DeepSeek Harness web (**0.3.0-rc.1**, this checkout runs against 0.3.0-rc.1) + [dsh-better-sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) (≥ 0.19.1, verified on 0.33.0). On an older DSH, pick the plugin version per [version mapping](#版本对应).
+> **Requirements**: DeepSeek Harness web (**0.4.0-rc.1**, this checkout runs against 0.4.0-rc.1) + [dsh-better-sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) (≥ 0.36.0, verified on 0.36.0). On an older DSH, pick the plugin version per [version mapping](#版本对应).
 
 把 [dsh-file-review](https://github.com/left0ver/dsh-file-review)（作者 [left0ver](https://github.com/left0ver)）的"改动审查"能力移植为 [dsh-better-sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) 的侧边栏 Tab，并保留对话尾部的审查行——两个入口同源，互不干扰。
 
@@ -16,9 +16,9 @@
 
 本 fork 相对上游 `main`（`1de22fc`，`0.5.0`）的差异集中在"面向 DSH 0.2.0 的适配"与"本 fork 自己的发布决策"两类：
 
-| 项 | 上游 `dsh-file-review-tab@0.5.0` | 本 fork `@whybebabo/dsh-file-review-tab@0.8.0` |
+| 项 | 上游 `dsh-file-review-tab@0.5.0` | 本 fork `@whybebabo/dsh-file-review-tab@0.9.0` |
 |---|---|---|
-| 目标 DSH | 0.1.5 | **0.3.0-rc.1** |
+| 目标 DSH | 0.1.5 | **0.4.0-rc.1** |
 | Typert 编解码 | 旧 `schema:` 形状（0.2.0 注册即抛错） | 严格 `TypertCodec.create()` 工厂 |
 | 对话尾部槽位 | `turnTail` 链式（`select` + `priority`，首个声明者胜） | `turnTail` **加法列表**（`id` + `order`，多入口共存） |
 | 尾部改动卡片 | 自定义卡片 | **原生 ui-deliverables 卡片同款外观** + 撤销/审查两个按钮 |
@@ -59,19 +59,25 @@ dsh plugin --profile web add github:whybebabo/dsh-file-review-tab
 dsh plugin --profile web add dsh-file-review-tab@0.5.0
 ```
 
-> ⚠️ 裸名 `dsh-file-review-tab` 在 npm 上由**上游作者**持有。`dsh plugin --profile web add dsh-file-review-tab` 装到的是上游 `0.5.0`（DSH 0.1.5），**不是**本仓库的 `0.8.0`——要装本 fork 的版本必须用上面的 scoped 名或 GitHub 源。
+> ⚠️ 裸名 `dsh-file-review-tab` 在 npm 上由**上游作者**持有。`dsh plugin --profile web add dsh-file-review-tab` 装到的是上游 `0.5.0`（DSH 0.1.5），**不是**本仓库的 `0.9.0`——要装本 fork 的版本必须用上面的 scoped 名或 GitHub 源。
 
 `dsh plugin` 会把参数转发给 profile 目录下的 pnpm，所以 `github:owner/repo` 这类 pnpm 支持的源都可用。
 
-装好后**重启 `dsh web`**，在 better-sidebar 侧边栏「+」菜单打开「文件审查」即可。`dsh-better-sidebar` 是前置依赖、不会随本插件自动装上，需另行安装（`dsh plugin --profile web add dsh-better-sidebar`）。
+装好后**重启 `dsh web`**，在 better-sidebar 侧边栏「+」菜单打开「文件审查」即可。`dsh-better-sidebar` 是前置依赖、不会随本插件自动装上，需另行安装（`dsh plugin --profile web add dsh-better-sidebar@0.36.0`）。
 
-> 刚发布的版本首次安装可能被 pnpm 的 `minimumReleaseAge`（默认 24 小时）挡下——用**精确版本**可绕过：`dsh plugin --profile web add @whybebabo/dsh-file-review-tab@0.8.0`。
+> 刚发布的版本首次安装可能被 pnpm 的 `minimumReleaseAge`（默认 24 小时）挡下——用**精确版本**可绕过：`dsh plugin --profile web add @whybebabo/dsh-file-review-tab@0.9.0`。
 
 ### 版本对应
 
-`@whybebabo/dsh-file-review-tab@0.8.x` 面向 DSH **0.3.0-rc.1**；`0.7.x` 面向 DSH 0.2.2（服务端严格的 `TypertCodec.create()` 工厂 + `conversation.chat.turnTail` 加法列表槽 + 原生同款改动卡片）；仍停留在 DSH 0.1.5 的用户请使用上游的 `dsh-file-review-tab@0.5.x`，DSH 0.1.2 / 0.1.1 请用上游 `0.4.1`。本 fork 未发布 `0.6.x`（其提交含在 0.7.0 历史中）。
+`0.9.x` 面向 DSH **0.4.0-rc.1**。`@whybebabo/dsh-file-review-tab@0.8.x` 面向 DSH **0.3.0-rc.1**；`0.7.x` 面向 DSH 0.2.2（服务端严格的 `TypertCodec.create()` 工厂 + `conversation.chat.turnTail` 加法列表槽 + 原生同款改动卡片）；仍停留在 DSH 0.1.5 的用户请使用上游的 `dsh-file-review-tab@0.5.x`，DSH 0.1.2 / 0.1.1 请用上游 `0.4.1`。本 fork 未发布 `0.6.x`（其提交含在 0.7.0 历史中）。
 
-### DSH 0.3.0 适配要点
+### DSH 0.4.0-rc.1 适配
+
+- 此版本使用 Cordis 4.3、React 19 和单独安装的 Better Sidebar 0.36.0。侧栏的版本范围只覆盖该候选版，升级正式版前需重新核对。
+- 定位、状态、撤销和重做以当前会话的主目录与宿主实时授权为准。相对路径只在主目录解析，其他授权目录须用绝对路径。已撤销、不可访问或带符号链接的额外目录不会授予权限。
+- 只读会话无法写入。使用远程执行主机时，保留已记录的差异，禁用本地磁盘操作。
+
+### 历史版本 0.8.x 的 DSH 0.3.0 适配
 
 0.3.0 对插件侧 API 基本是加法演进，本插件需要改动的地方只有一处，但它是一处**静默但致命**的破坏：
 
@@ -85,8 +91,6 @@ dsh plugin --profile web add dsh-file-review-tab@0.5.0
 | `chatFileMentions` / `locale` / `sessions` / `remote.$mount` / `uiConversation.events` | — | 签名与 service 名不变 | 无需改动 |
 
 `dsh.client` 声明（`platform` / `inject` / `external`）与模块加载契约也不变：entry 仍是 `<id>/client.js`，`external` 里的包名两侧都会被 `stripClientSuffix` 归一化。
-
-> 侧边栏 tab 依赖 `dsh-better-sidebar`。截至本版，其最新发布（0.33.0）的 peer 范围仍指向 DSH 0.2.2——在 0.3.0 profile 上 pnpm 可能为它补装一份 0.2.x 的 `cordis`，导致 `betterSidebar` 服务解析不到。若侧边栏 tab 不出现，先确认这一条（属上游依赖，不在本插件内）。
 
 ## 致谢
 
@@ -102,9 +106,9 @@ dsh plugin --profile web add dsh-file-review-tab@0.5.0
 
 Relative to upstream `main` (`1de22fc`, `0.5.0`), this fork differs in two ways: DSH 0.2.0 adaptation, and this fork's own publishing decision.
 
-| | Upstream `dsh-file-review-tab@0.5.0` | This fork `@whybebabo/dsh-file-review-tab@0.8.0` |
+| | Upstream `dsh-file-review-tab@0.5.0` | This fork `@whybebabo/dsh-file-review-tab@0.9.0` |
 |---|---|---|
-| Target DSH | 0.1.5 | **0.3.0-rc.1** |
+| Target DSH | 0.1.5 | **0.4.0-rc.1** |
 | Typert codecs | legacy `schema:` shape (0.2.0 rejects it at registration) | strict `TypertCodec.create()` factories |
 | Turn-tail slot | `turnTail` chain (`select` + `priority`, first claim wins) | `turnTail` **additive list** (`id` + `order`, entries coexist) |
 | Turn-tail card | custom card | **native ui-deliverables look** + undo/review buttons |
@@ -128,9 +132,9 @@ Relative to upstream `main` (`1de22fc`, `0.5.0`), this fork differs in two ways:
 - Session-isolated, pause-when-hidden, CSS-Module scoped styling (no conflicts with the chat area or other plugins).
 - Narrow-pane adaptive: in half-width splits and floated free windows the turn header wraps and secondary content yields so undo and file names never clip.
 
-Requires DeepSeek Harness web (0.3.0-rc.1, this checkout runs against 0.3.0-rc.1) and dsh-better-sidebar (≥ 0.19.1, verified on 0.33.0), the latter installed separately. Install this fork from npm (`dsh plugin --profile web add @whybebabo/dsh-file-review-tab`) or from this repo's GitHub source (`dsh plugin --profile web add github:whybebabo/dsh-file-review-tab`). `0.8.x` targets DSH 0.3.0-rc.1 and `0.7.x` the DSH 0.2.2 client API (strict `TypertCodec.create()`, additive `turnTail` list slot, native-identical changes card); the bare name `dsh-file-review-tab` on npm belongs to upstream and is still `0.5.0` for DSH 0.1.5, so installing the bare name does not get the fork's version. Users on DSH 0.1.5 should stay on upstream `0.5.x`, and DSH 0.1.2 / 0.1.1 on `0.4.1`. Restart `dsh web` after installing, then open the "File Review" tab from the sidebar's "+" menu. If a freshly published version is held back by pnpm's `minimumReleaseAge` (24 h default), pin it exactly: `@whybebabo/dsh-file-review-tab@0.8.0`.
+Requires DeepSeek Harness web (0.4.0-rc.1, this checkout runs against 0.4.0-rc.1) and dsh-better-sidebar (≥ 0.36.0, verified on 0.36.0), the latter installed separately. Install this fork from npm (`dsh plugin --profile web add @whybebabo/dsh-file-review-tab`) or from this repo's GitHub source (`dsh plugin --profile web add github:whybebabo/dsh-file-review-tab`). `0.9.x` targets DSH 0.4.0-rc.1, `0.8.x` targets DSH 0.3.0-rc.1 and `0.7.x` the DSH 0.2.2 client API (strict `TypertCodec.create()`, additive `turnTail` list slot, native-identical changes card); the bare name `dsh-file-review-tab` on npm belongs to upstream and is still `0.5.0` for DSH 0.1.5, so installing the bare name does not get the fork's version. Users on DSH 0.1.5 should stay on upstream `0.5.x`, and DSH 0.1.2 / 0.1.1 on `0.4.1`. Restart `dsh web` after installing, then open the "File Review" tab from the sidebar's "+" menu. If a freshly published version is held back by pnpm's `minimumReleaseAge` (24 h default), pin it exactly: `@whybebabo/dsh-file-review-tab@0.9.0`.
 
-**DSH 0.3.0 note.** The 0.3.0 plugin surface is additive except for one silent break: `@deepseek-ai/dsh-client-ui-slots` moved every slot export (`SlotCore`, `SlotOwnershipError`, `standardHookPropName`, …) off its package root — the root is now a Host-side no-op `apply` — onto the `/client` subpath, whose bundle starts with `window.__ModuleLoader__.load(...)`. This plugin imports only *types* from it, so its shipped code is unaffected; the runtime test that instantiates the real `SlotCore` now loads `/client` the way the Web loader does. Everything else this plugin touches is unchanged in signature: `dsh.client` (`platform`/`inject`/`external`), the `<id>/client.js` entry URL, the `conversation.chat.turnTail` list slot with `TurnTailOwnerProps`, `tools/post-execute`, `chatFileMentions`, `locale`, `sessions`, `remote.$mount` and `uiConversation.events`. The built-in `ui-deliverables` row keeps its id and package, so `cordis.patch.yml` still disables it. One caveat outside this plugin: no `dsh-better-sidebar` release yet declares DSH 0.3.0 peers (0.33.0 still peers 0.2.2), so pnpm may install a second 0.2.x `cordis` beside it and the tab then never resolves `betterSidebar` — update that dependency when upstream ships a 0.3.0 build.
+**DSH 0.4.0-rc.1** uses Cordis 4.3 and React 19. Install Better Sidebar 0.36.0 separately. File status, anchors and undo/redo follow the live Session's local workspace and explicit physical directory grants. Relative paths stay in the active directory. Read-only sessions cannot write. Remote execution hosts retain recorded diffs without using the local disk. Recheck the sidebar's DSH range before upgrading to stable 0.4.0.
 
 ## Development
 

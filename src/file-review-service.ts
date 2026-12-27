@@ -4,6 +4,8 @@ import { readFile, lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { hunksForApply, mutationGroups, orderBySequence } from './mutation-order.ts'
@@ -71,12 +73,16 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /**
  * Read one workspace file for hunk matching.
- * @param root - the session's REALPATH'd workspace root (resolved once per request).
+ * @param roots - live, local workspace directories authorized for this request.
  * @param requestedPath - the tool-reported path, relative or absolute.
  */
-async function resolveFile(root: string, requestedPath: string): Promise<ResolvedFile> {
-  const candidate = resolve(root, requestedPath)
-  if (!inside(root, candidate)) throw new Error('path is outside the session workspace')
+async function resolveFile(roots: WorkspaceRoots, requestedPath: string): Promise<ResolvedFile> {
+  const candidate = resolve(roots.primary, requestedPath)
+  // Relative paths stay under the active directory. Only explicitly absolute
+  // paths can name another grant, and both checks must pass for the same root.
+  const root = inside(roots.primary, candidate) ? roots.primary
+    : isAbsolute(requestedPath) ? roots.extra.find(dir => inside(dir, candidate)) : undefined
+  if (root === undefined) throw new Error('path is outside the session workspace')
   const linkStat = await lstat(candidate)
   if (linkStat.isSymbolicLink()) throw new Error('symbolic links are not supported')
   if (!linkStat.isFile()) throw new Error('path is not a regular file')
@@ -451,26 +457,45 @@ async function mapWithLimit<T, R>(
   return results
 }
 
-function sessionCwd(agent: Agent): string {
-  const cwd = agent.session.header.cwd
-  if (cwd === undefined || cwd.trim() === '') throw new Error('session has no workspace directory')
-  return cwd
+interface WorkspaceRoots {
+  primary: string
+  extra: string[]
 }
 
-/**
- * Resolves the session's REALPATH'd workspace root, at most once per request.
- *
- * Lazy on purpose. A workspace that cannot be resolved must cost ONE failed
- * `realpath` per request and a per-file `error`, not one attempt per file and a
- * rejected RPC — and a request whose files are all unsupported never calls this
- * at all, so no unawaited promise is ever left behind.
- */
-type RootResolver = () => Promise<string>
+/** Resolve only the directories authorized for this live Session, never its stale header. */
+async function workspaceRoots(ctx: Context, agent: Agent, writing: boolean): Promise<WorkspaceRoots> {
+  const session = agent.session
+  const directory = ctx.get('workingDirectory')
+  const sandbox = ctx.get('sandboxPolicy')
+  if (!directory || !sandbox) throw new Error('session workspace policy unavailable')
+  if (directory.host(session) !== undefined) {
+    throw new Error('local file review is unavailable for remote execution hosts')
+  }
+  const policy = sandbox.resolve({ session })
+  if (writing && policy.mode === 'read-only') throw new Error('session workspace is read-only')
+  if (!isAbsolute(policy.workspaceRoot)) throw new Error('session has no absolute workspace directory')
+  const primary = await realpath(policy.workspaceRoot)
+  const extra: string[] = []
+  // Match DSH's physical-directory requirement for extra grants. A stale
+  // directory must neither authorize a symlink target nor block other files.
+  for (const grant of new Set(policy.additionalWritableRoots)) {
+    if (policy.mode === 'read-only' || !isAbsolute(grant)) continue
+    try {
+      const physical = await realpath(grant)
+      if (relative(grant, physical) === '' && (await lstat(physical)).isDirectory()) extra.push(physical)
+    } catch {
+      // Missing or inaccessible grants confer no access.
+    }
+  }
+  return { primary, extra }
+}
 
-function rootResolver(agent: Agent): RootResolver {
-  const cwd = sessionCwd(agent)
-  let pending: Promise<string> | null = null
-  return () => (pending ??= realpath(cwd))
+/** One lazy snapshot per RPC, including failures, so status errors remain per-file. */
+type RootResolver = () => Promise<WorkspaceRoots>
+
+function rootResolver(ctx: Context, agent: Agent, writing = false): RootResolver {
+  let pending: Promise<WorkspaceRoots> | undefined
+  return () => (pending ??= workspaceRoots(ctx, agent, writing))
 }
 
 /** Per-agent cap on recorded Code Mode mutations (oldest evicted first). */
@@ -698,11 +723,10 @@ export class FileReviewService extends TypertRemoteService {
       if (group === undefined) byPath.set(call.path, [call])
       else group.push(call)
     }
-    let root: string | null = null
+    const root = rootResolver(this.ctx, agent)
     for (const [path, calls] of byPath) {
       try {
-        root ??= await realpath(sessionCwd(agent))
-        const resolved = await resolveFile(root, path)
+        const resolved = await resolveFile(await root(), path)
         const lines = contentLines(resolved.lfText)
         const index = buildLineIndex(lines)
         for (const call of calls) {
@@ -733,15 +757,15 @@ export class FileReviewService extends TypertRemoteService {
 
   /** Inspect current disk state without changing files. */
   async status(agent: Agent, request: FileReviewRequest): Promise<FileReviewResult> {
-    const root = rootResolver(agent)
+    const root = rootResolver(this.ctx, agent)
     const files = await mapWithLimit(request.files, STATUS_CONCURRENCY, file => inspectOne(root, file))
     return { files }
   }
 
   /** Toggle every independently safe file while the receiving Agent is idle. */
   async apply(agent: Agent, request: FileReviewRequest): Promise<FileReviewResult> {
-    const root = rootResolver(agent)
     return agent.runMaintenance(async () => {
+      const root = rootResolver(this.ctx, agent, true)
       const files: FileReviewFileResult[] = []
       for (const file of request.files) files.push(await applyOne(root, file, request.action))
       return { files }

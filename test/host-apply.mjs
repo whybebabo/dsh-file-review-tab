@@ -2,7 +2,7 @@
  * Drive the plugin's HOST half (`apply`) against a REAL cordis Context.
  *
  * This is the real module entry the DSH host loader calls. It proves the host
- * half still wires up on the current dsh line — `apply()` needs no host
+ * half still wires up on the current dsh line — `apply()` uses the live workspace
  * services, the `tools/post-execute` recorder installs, and the `fileReview`
  * Remote service constructs and answers `recorded()` — without needing a full
  * profile boot.
@@ -13,7 +13,7 @@
  *
  * Run after `pnpm build`:  node test/host-apply.mjs
  */
-import { Context } from '@deepseek-ai/cordis'
+import { workspaceContext } from './workspace-context.mjs'
 
 const mod = await import('../lib/index.js')
 
@@ -33,7 +33,7 @@ console.log('exports:', Object.keys(mod).join(', '))
 const sections = []
 const effects = []
 
-const ctx = new Context()
+const ctx = workspaceContext()
 
 // The host half must NOT register prompt guidance: the Web composition already
 // contributes `ui:deliverable-file-references`, and this plugin's own section
@@ -91,8 +91,8 @@ await check('exports the service and hunk transformer surface', () => {
   if (typeof mod.transformFile !== 'function') throw new Error('transformFile missing')
 })
 
-await check('requires no host services of its own', () => {
-  if (!Array.isArray(mod.inject) || mod.inject.length !== 0) {
+await check('requires the host authorization services', () => {
+  if (!Array.isArray(mod.inject) || !['workingDirectory', 'sandboxPolicy'].every(name => mod.inject.includes(name))) {
     throw new Error(`inject: ${JSON.stringify(mod.inject)}`)
   }
 })

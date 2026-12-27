@@ -324,7 +324,7 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
     if (recordedFetchAnchorRef.current === null) recordedFetchAnchorRef.current = now
     const timer = window.setTimeout(() => {
       const scope = sessions.scope(sessionId as SessionId)
-      const remote = scope?.get('remote.fileReview') as FileReviewRemote | undefined
+      const remote = scope?.get('remote:fileReview') as FileReviewRemote | undefined
       if (scope === undefined || remote === undefined) {
         active = false
         setRecordedPending(false)
@@ -383,7 +383,7 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
   const loadHunkAnchors = useCallback(
     async (callIds: readonly string[]): Promise<readonly RecordedAnchor[]> => {
       const scope = sessions.scope(sessionId as SessionId)
-      const remote = scope?.get('remote.fileReview') as FileReviewRemote | undefined
+      const remote = scope?.get('remote:fileReview') as FileReviewRemote | undefined
       // Thrown, not returned empty: a Remote that is not mounted yet says
       // nothing about whether these calls have coordinates, and the hook treats
       // a failed answer as retryable.
@@ -700,7 +700,7 @@ export function FileReviewTab({ ctx, sessionId, cwd, visible, tab }: FileReviewT
   ): Promise<FileReviewResult> => {
     const scope = sessions.scope(sessionId as SessionId)
     if (scope === undefined) throw new Error(t('sessionUnavailable'))
-    const remote = scope.get('remote.fileReview') as FileReviewRemote | undefined
+    const remote = scope.get('remote:fileReview') as FileReviewRemote | undefined
     if (remote === undefined) throw new Error(t('remoteUnavailable'))
     const result = await remote[method](request)
     if (!result.ok) throw new Error(result.error.message)

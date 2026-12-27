@@ -60,12 +60,13 @@ function toolResultFields(event: unknown): { readonly callId: string; readonly i
   const callId = typeof source === 'object' && source !== null
     ? (source as { callId?: unknown }).callId
     : undefined
-  const content = (message as { content?: unknown }).content
+  // In v4 logs the tool message owns isError. Older logs nested it on the result block.
+  const { content, isError } = message as { content?: unknown; isError?: unknown }
   const first = Array.isArray(content)
     ? (content[0] as { isError?: unknown } | undefined)
     : undefined
   return typeof callId === 'string'
-    ? { callId, isError: first?.isError === true, meta: record.meta }
+    ? { callId, isError: isError === true || first?.isError === true, meta: record.meta }
     : null
 }
 

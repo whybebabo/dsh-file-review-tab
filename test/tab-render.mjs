@@ -235,12 +235,14 @@ const tooltipAround = (html, tool) => {
 /** Mount the tab against an arbitrary conversation snapshot. */
 const renderNodes = (nodes, extra = {}) => {
   const component = descriptor.component
-  const snapshot = {
-    nodes,
-    turnEnds: new Map(nodes.map((_node, index) => [index + 1, index + 1])),
-    partial: null,
-    runningCalls: [],
+  const turns = new Map(nodes.map((node, i) => [i + 1, { turn: i + 1, status: 'closed', end: { seq: node.seq } }]))
+  const chat = {
+    nodes: { values: () => nodes.map((root, i) => ({
+      kind: 'tool-call', data: { root }, location: { kind: 'step', turn: turns.get(i + 1) },
+    })) },
+    timeline: { turnOrder: [...turns.keys()], turns },
   }
+  const snapshot = { views: { get: name => name === 'chat' ? chat : undefined } }
   const ctx = new Proxy({
     sessions: { scope: () => undefined },
     get: (name) => (name === 'uiConversation'
@@ -261,9 +263,7 @@ const renderNodes = (nodes, extra = {}) => {
 }
 
 const render = (files, extra = {}) => {
-  // Build the snapshot shape deriveSessionChanges actually walks: a chat legacy
-  // slice holding settled tool-result nodes whose call head is an `edit`, plus
-  // the turnEnds map that attributes each node's seq to a turn.
+  // Each settled edit is published as a 0.4 Chat tool-call row by renderNodes.
   const nodes = files.map((entry, index) => ({
     kind: 'tool-result',
     seq: index + 1,

@@ -11,8 +11,10 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
+import { workspaceContext } from './workspace-context.mjs'
 import { transformFile } from '../lib/index.js'
+import { deriveSessionChanges, deriveSessionRoots } from '../src/client/session-changes.ts'
+import { deliverablesDefinition } from '../src/client/turn-deliverables.ts'
 import { sameDiffs } from '../src/client/diff-hunks.ts'
 
 let failures = 0
@@ -126,12 +128,64 @@ await check('settlements apply in sequence order, not array order', () => {
   equal(transformFile('a2\nb2\n', file([second, first]), 'undo'), 'a\nb\n', 'undo')
 })
 
+await check('0.4 chat rows yield closed and open turns in event order, including Code Mode', () => {
+  const edit = (seq, path) => ({
+    kind: 'tool-result', seq, callId: 'c' + seq, isError: false, subCalls: [],
+    call: { name: 'edit', argsRaw: JSON.stringify({ file_path: path, old_string: 'a', new_string: 'b' }) },
+  })
+  const closed = { turn: 3, status: 'closed', end: { seq: 14 } }
+  const open = { turn: 7, status: 'open' }
+  const row = (turn, root) => ({ kind: 'tool-call', location: { kind: 'step', turn }, data: { root } })
+  // values() has no guaranteed ordering. The timeline may start mid-history.
+  const nodes = [
+    row(open, { ...edit(30, 'unused'), call: { name: 'run_code', argsRaw: '{}' }, subCalls: [edit(29, 'nested')] }),
+    row(open, { ...edit(27, 'ignored'), isError: true }),
+    row(closed, edit(10, 'second')),
+    { kind: 'assistant', data: {} },
+    row(closed, edit(8, 'first')),
+    row(open, { ...edit(33, 'unused'), call: { name: 'run_code', argsRaw: '{}' },
+      subCalls: [{ kind: 'tool-result', callId: 'child', seq: 32, call: null, subCalls: [], isError: false }] }),
+  ]
+  const chat = { nodes: { values: () => nodes }, timeline: { turnOrder: [3, 7], turns: new Map([[3, closed], [7, open]]) } }
+  const snapshot = { views: { get: key => key === 'chat' ? chat : undefined } }
+  const changes = deriveSessionChanges(snapshot)
+  equal(changes.length, 2, 'changed turn count')
+  equal(changes[0].turn, 3, 'closed turn')
+  equal(changes[0].live, false, 'turn already closed')
+  equal(changes[0].files.map(f => f.path).join(','), 'first,second', 'settlement order')
+  equal(changes[1].turn, 7, 'actual open turn number')
+  equal(changes[1].live, true, 'live turn')
+  equal(changes[1].files.map(f => f.path).join(','), 'nested', 'only successful nested changes')
+  const pending = deriveSessionRoots(snapshot)
+  equal(pending.length, 1, 'one recorder fallback')
+  equal(pending[0].rootCallId, 'c33', 'fallback root id')
+})
+
+await check('turn tail includes successful edits only, including 0.4 tool-role errors', () => {
+  const definition = deliverablesDefinition
+  const seed = definition.start({}, { event: { type: 'turn/start', data: { turn: 1 } } })
+  const call = { turn: 1, callId: 'edit-one', name: 'edit',
+    arguments: JSON.stringify({ file_path: 'sample.md', old_string: 'before', new_string: 'after' }) }
+  const state = definition.update({ state: seed }, { event: { type: 'tool/call', data: call } })
+  const source = { kind: 'tool', callId: call.callId }
+  for (const isError of [true, false]) {
+    for (const message of [
+      { role: 'tool', source, toolCallId: call.callId, isError, content: [{ type: 'text', text: 'result' }] },
+      { role: 'user', source, content: [{ type: 'tool-result', toolCallId: call.callId, isError }] },
+    ]) {
+      const event = { type: 'tool/result', seq: 5, surfaceOp: 'append', data: { turn: 1, message } }
+      const next = definition.update({ state }, { event })
+      equal(next.produced.length, isError ? 0 : 1, 'tool result ' + message.role + ' error=' + isError)
+    }
+  }
+})
+
 // ------------------------------------------------------- host status failure
 console.log('host status: an unreadable workspace is a per-file error')
 
 await check('status answers per-file errors instead of rejecting the RPC', async () => {
   const mod = await import('../lib/index.js')
-  const ctx = new Context()
+  const ctx = workspaceContext()
   mod.apply(ctx)
   const service = ctx.get('fileReview')
   assert(service !== undefined, 'the service must be published')

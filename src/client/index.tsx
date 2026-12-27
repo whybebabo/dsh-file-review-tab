@@ -36,7 +36,6 @@ import type {
 import { TYPERT_REMOTE } from '../remote.ts'
 import { FileReviewTab } from './FileReviewTab.tsx'
 import { ProducedFiles } from './ProducedFiles.tsx'
-import { normalizeSnapshot } from './snapshot-compat.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
 import { publishFileReviewInvalidation, publishFileReviewSeed } from './deep-link.ts'
 import {
@@ -99,23 +98,9 @@ interface FileReviewRemote {
   anchors(request: AnchorRequest): Promise<RemoteResult<AnchorResult>>
 }
 
-/**
- * The tab-strip badge: the number of distinct files this session changed.
- * The sidebar re-renders the tab bar constantly (and streams publish a fresh
- * snapshot reference per event), so the derivation is memoized by a cheap
- * structural fingerprint per session — streaming token flushes keep the
- * fingerprint stable and skip the full re-derive.
- */
-const badgeMemo = new Map<string, { fingerprint: string; count: number | null }>()
-
-function snapshotFingerprint(snapshot: ConversationSnapshot | null): string {
-  if (snapshot === null) return 'none'
-  const view = normalizeSnapshot(snapshot)
-  if (view === undefined) return 'none'
-  let lastEnd = 0
-  for (const endSeq of view.turnEnds.values()) lastEnd = endSeq
-  return `${view.nodes.length}:${view.turnEnds.size}:${lastEnd}`
-}
+// Equal row counts can describe different tool results after a history window
+// changes. Cache the badge by the same publication as deriveSessionChanges.
+const badgeMemo = new WeakMap<ConversationSnapshot, number | null>()
 
 /** The slice of `ctx.uiConversation` the badge needs. */
 interface BadgeConversationFace {
@@ -134,15 +119,15 @@ function badgeCount(ctx: Context, sessionId: string): number | null {
     // No binding yet: no badge rather than a thrown tab-bar render.
     return null
   }
-  const fingerprint = snapshotFingerprint(snapshot)
-  const hit = badgeMemo.get(sessionId)
-  if (hit !== undefined && hit.fingerprint === fingerprint) return hit.count
+  if (snapshot === null) return null
+  const hit = badgeMemo.get(snapshot)
+  if (hit !== undefined) return hit
   // The badge counts the MAIN list only — auto-archived turns already read
   // their review and left the tab's active section (issue #5).
   const { main } = splitArchivedTurns(deriveSessionChanges(snapshot))
   const count = countChangedFiles(main)
   const value = count === 0 ? null : count
-  badgeMemo.set(sessionId, { fingerprint, count: value })
+  badgeMemo.set(snapshot, value)
   return value
 }
 
@@ -220,7 +205,7 @@ export function apply(ctx: Context): void {
           // `get()` is the Cordis escape hatch for an explicitly mounted
           // dynamic service; tracing still binds the Remote call to this
           // Session scope.
-          const fileReview = scope.get('remote.fileReview') as FileReviewRemote | undefined
+          const fileReview = scope.get('remote:fileReview') as FileReviewRemote | undefined
           if (fileReview === undefined) throw new Error('File review Remote is unavailable')
           const result = await fileReview[method](request)
           if (!result.ok) throw new Error(result.error.message)
@@ -234,7 +219,7 @@ export function apply(ctx: Context): void {
         const loadHunkAnchors = async (calls: readonly AnchorCall[]): Promise<readonly RecordedAnchor[]> => {
           if (calls.length === 0) return []
           const scope = sessions.scope(sessionId as SessionId)
-          const fileReview = scope?.get('remote.fileReview') as FileReviewRemote | undefined
+          const fileReview = scope?.get('remote:fileReview') as FileReviewRemote | undefined
           // Thrown rather than returned empty: an unmounted Remote is not an
           // answer about these calls, and the caller retries a failed lookup.
           if (scope === undefined || fileReview === undefined) {
