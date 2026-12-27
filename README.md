@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **npm 账号正在恢复申诉中，暂时无法向 npm 发布新版本。** 请从 [GitHub Release v0.9.0](https://github.com/whybebabo/dsh-file-review-tab/releases/tag/v0.9.0) 下载 [`.tgz` 安装包](https://github.com/whybebabo/dsh-file-review-tab/releases/download/v0.9.0/whybebabo-dsh-file-review-tab-0.9.0.tgz)。
+>
+> **The npm account recovery appeal is pending, so new versions cannot be published to npm yet.** Download the [`.tgz` package](https://github.com/whybebabo/dsh-file-review-tab/releases/download/v0.9.0/whybebabo-dsh-file-review-tab-0.9.0.tgz) from [GitHub Release v0.9.0](https://github.com/whybebabo/dsh-file-review-tab/releases/tag/v0.9.0).
+
 # dsh-file-review-tab
 
 > **前置依赖**：DeepSeek Harness web（**0.4.0-rc.1**，本仓库当前在 0.4.0-rc.1 上运行）+ [dsh-better-sidebar](https://github.com/omdsh-dev/DSH-better-sidebar)（≥ 0.36.0，已在 0.36.0 上验证）。仍停留在低版本 DSH 的用户请按 [版本对应](#版本对应) 选择插件版本。
@@ -48,24 +53,20 @@
 
 ## 安装
 
+下载 [`whybebabo-dsh-file-review-tab-0.9.0.tgz`](https://github.com/whybebabo/dsh-file-review-tab/releases/download/v0.9.0/whybebabo-dsh-file-review-tab-0.9.0.tgz)，无需解压。在安装包所在目录执行以下命令。 如果已经启用了 Better Sidebar 0.36.0，可跳过第一条命令。
+
 ```sh
-# 本 fork 的发布版（scoped 包名）
-dsh plugin --profile web add @whybebabo/dsh-file-review-tab
-
-# 或直接从本仓库的 GitHub 源安装（与 npm 发布同源）
-dsh plugin --profile web add github:whybebabo/dsh-file-review-tab
-
-# 上游版本（DSH 0.1.5，功能较少、无 0.2.0 适配）
-dsh plugin --profile web add dsh-file-review-tab@0.5.0
+dsh plugin --profile web add dsh-better-sidebar@0.36.0
+dsh plugin --profile web add ./whybebabo-dsh-file-review-tab-0.9.0.tgz
 ```
 
-> ⚠️ 裸名 `dsh-file-review-tab` 在 npm 上由**上游作者**持有。`dsh plugin --profile web add dsh-file-review-tab` 装到的是上游 `0.5.0`（DSH 0.1.5），**不是**本仓库的 `0.9.0`——要装本 fork 的版本必须用上面的 scoped 名或 GitHub 源。
+重启 `dsh web`，在右侧栏的「+」菜单打开「文件审查」。也可以直接从此版本的 Git 标签安装。
 
-`dsh plugin` 会把参数转发给 profile 目录下的 pnpm，所以 `github:owner/repo` 这类 pnpm 支持的源都可用。
+```sh
+dsh plugin --profile web add github:whybebabo/dsh-file-review-tab#v0.9.0
+```
 
-装好后**重启 `dsh web`**，在 better-sidebar 侧边栏「+」菜单打开「文件审查」即可。`dsh-better-sidebar` 是前置依赖、不会随本插件自动装上，需另行安装（`dsh plugin --profile web add dsh-better-sidebar@0.36.0`）。
-
-> 刚发布的版本首次安装可能被 pnpm 的 `minimumReleaseAge`（默认 24 小时）挡下——用**精确版本**可绕过：`dsh plugin --profile web add @whybebabo/dsh-file-review-tab@0.9.0`。
+> npm 上的裸名 `dsh-file-review-tab` 属于上游项目。此仓库的包名为 `@whybebabo/dsh-file-review-tab`。
 
 ### 版本对应
 
@@ -132,7 +133,9 @@ Relative to upstream `main` (`1de22fc`, `0.5.0`), this fork differs in two ways:
 - Session-isolated, pause-when-hidden, CSS-Module scoped styling (no conflicts with the chat area or other plugins).
 - Narrow-pane adaptive: in half-width splits and floated free windows the turn header wraps and secondary content yields so undo and file names never clip.
 
-Requires DeepSeek Harness web (0.4.0-rc.1, this checkout runs against 0.4.0-rc.1) and dsh-better-sidebar (≥ 0.36.0, verified on 0.36.0), the latter installed separately. Install this fork from npm (`dsh plugin --profile web add @whybebabo/dsh-file-review-tab`) or from this repo's GitHub source (`dsh plugin --profile web add github:whybebabo/dsh-file-review-tab`). `0.9.x` targets DSH 0.4.0-rc.1, `0.8.x` targets DSH 0.3.0-rc.1 and `0.7.x` the DSH 0.2.2 client API (strict `TypertCodec.create()`, additive `turnTail` list slot, native-identical changes card); the bare name `dsh-file-review-tab` on npm belongs to upstream and is still `0.5.0` for DSH 0.1.5, so installing the bare name does not get the fork's version. Users on DSH 0.1.5 should stay on upstream `0.5.x`, and DSH 0.1.2 / 0.1.1 on `0.4.1`. Restart `dsh web` after installing, then open the "File Review" tab from the sidebar's "+" menu. If a freshly published version is held back by pnpm's `minimumReleaseAge` (24 h default), pin it exactly: `@whybebabo/dsh-file-review-tab@0.9.0`.
+Download the [v0.9.0 package](https://github.com/whybebabo/dsh-file-review-tab/releases/download/v0.9.0/whybebabo-dsh-file-review-tab-0.9.0.tgz) and run the [installation commands](#安装) in its directory. Restart `dsh web` and open **File Review** from the sidebar’s **+** menu. The bare npm name `dsh-file-review-tab` belongs to the upstream project.
+
+Use `0.9.x` for DSH 0.4.0-rc.1, `0.8.x` for DSH 0.3.0-rc.1 and `0.7.x` for DSH 0.2.2. For DSH 0.1.5 use upstream `0.5.x`. For DSH 0.1.2 or 0.1.1 use upstream `0.4.1`.
 
 **DSH 0.4.0-rc.1** uses Cordis 4.3 and React 19. Install Better Sidebar 0.36.0 separately. File status, anchors and undo/redo follow the live Session's local workspace and explicit physical directory grants. Relative paths stay in the active directory. Read-only sessions cannot write. Remote execution hosts retain recorded diffs without using the local disk. Recheck the sidebar's DSH range before upgrading to stable 0.4.0.
 
